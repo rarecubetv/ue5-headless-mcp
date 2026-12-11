@@ -1,5 +1,6 @@
 #include "UnrealHeadlessMCPTools.h"
 #include "UnrealHeadlessMCPModule.h"
+#include "HeadlessProceduralBuilder.h"
 
 #include "IModelContextProtocolModule.h"
 #include "IModelContextProtocolTool.h"
@@ -10,6 +11,7 @@
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/LightComponent.h"
 #include "Components/PointLightComponent.h"
+#include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -20,6 +22,7 @@
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PointLight.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/SkyLight.h"
 #include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
@@ -30,6 +33,7 @@
 #include "GameFramework/PlayerStart.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformTime.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/EngineVersion.h"
@@ -317,13 +321,17 @@ namespace UE::UnrealHeadlessMCP
 
 						FString ShapeOrMesh = TEXT("Cube");
 						Spec->TryGetStringField(TEXT("shape_or_mesh"), ShapeOrMesh);
-						const FString MeshPath = ResolvePrimitiveMeshPath(ShapeOrMesh);
 
-						UStaticMesh* StaticMesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+						UStaticMesh* StaticMesh = GetOrCreateProceduralMesh(ShapeOrMesh);
 						if (!StaticMesh)
 						{
-							Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("Could not load mesh: %s"), *MeshPath)));
-							continue;
+							const FString MeshPath = ResolvePrimitiveMeshPath(ShapeOrMesh);
+							StaticMesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+							if (!StaticMesh)
+							{
+								Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("Could not load mesh: %s"), *MeshPath)));
+								continue;
+							}
 						}
 
 						FVector Location = FVector::ZeroVector;
@@ -343,17 +351,42 @@ namespace UE::UnrealHeadlessMCP
 							MeshComp->SetStaticMesh(StaticMesh);
 							MeshActor->SetActorScale3D(Scale);
 
-							// Apply persistent per-actor color material (serializes cleanly into saved .umap)
+							// Apply persistent PBR + HDR Emissive material instance when any surface prop is provided
 							FVector ColorVec = FVector::ZeroVector;
-							if (ReadVector3(Spec, TEXT("color"), ColorVec))
+							FVector EmissiveVec = FVector::ZeroVector;
+							double MetallicVal = 0.0;
+							double RoughnessVal = 0.65;
+							const bool bHasColor = ReadVector3(Spec, TEXT("color"), ColorVec);
+							const bool bHasEmissive = ReadVector3(Spec, TEXT("emissive"), EmissiveVec);
+							const bool bHasMetallic = Spec->TryGetNumberField(TEXT("metallic"), MetallicVal);
+							const bool bHasRoughness = Spec->TryGetNumberField(TEXT("roughness"), RoughnessVal);
+
+							if (bHasColor || bHasEmissive || bHasMetallic || bHasRoughness)
 							{
-								if (UMaterialInterface* BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")))
+								if (UMaterial* MasterMat = GetOrCreateHeadlessPBRMaterial())
 								{
 									UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(MeshActor);
-									MIC->SetParentEditorOnly(BaseMat);
-									MIC->SetVectorParameterValueEditorOnly(
-										FMaterialParameterInfo(TEXT("Color")),
-										FLinearColor(static_cast<float>(ColorVec.X), static_cast<float>(ColorVec.Y), static_cast<float>(ColorVec.Z), 1.0f));
+									MIC->SetParentEditorOnly(MasterMat);
+									if (bHasColor)
+									{
+										MIC->SetVectorParameterValueEditorOnly(
+											FMaterialParameterInfo(TEXT("BaseColor")),
+											FLinearColor(static_cast<float>(ColorVec.X), static_cast<float>(ColorVec.Y), static_cast<float>(ColorVec.Z), 1.0f));
+									}
+									if (bHasEmissive)
+									{
+										MIC->SetVectorParameterValueEditorOnly(
+											FMaterialParameterInfo(TEXT("EmissiveColor")),
+											FLinearColor(static_cast<float>(EmissiveVec.X), static_cast<float>(EmissiveVec.Y), static_cast<float>(EmissiveVec.Z), 1.0f));
+									}
+									if (bHasMetallic)
+									{
+										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Metallic")), static_cast<float>(MetallicVal));
+									}
+									if (bHasRoughness)
+									{
+										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Roughness")), static_cast<float>(RoughnessVal));
+									}
 									MIC->PostEditChange();
 									MeshComp->SetMaterial(0, MIC);
 								}
@@ -402,6 +435,14 @@ namespace UE::UnrealHeadlessMCP
 							ADirectionalLight* Dir = World->SpawnActor<ADirectionalLight>(Location, Rotation, SpawnParams);
 							LightActor = Dir;
 							LightComp = Dir ? Dir->GetLightComponent() : nullptr;
+							if (UDirectionalLightComponent* DirComp = Dir ? Cast<UDirectionalLightComponent>(Dir->GetLightComponent()) : nullptr)
+							{
+								bool bAtmoSun = false;
+								if (Spec->TryGetBoolField(TEXT("atmosphere_sun"), bAtmoSun) && bAtmoSun)
+								{
+									DirComp->SetAtmosphereSunLight(true);
+								}
+							}
 						}
 						else if (LightType.Equals(TEXT("Spot"), ESearchCase::IgnoreCase))
 						{
@@ -464,6 +505,18 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
+				// Optional SkyAtmosphere for realistic twilight/horizon scattering
+				bool bSpawnSkyAtmosphere = false;
+				if (Params->TryGetBoolField(TEXT("sky_atmosphere"), bSpawnSkyAtmosphere) && bSpawnSkyAtmosphere)
+				{
+					FActorSpawnParameters SpawnParams;
+					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					if (ASkyAtmosphere* Atmo = World->SpawnActor<ASkyAtmosphere>(FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams))
+					{
+						Atmo->SetActorLabel(TEXT("HeadlessSkyAtmosphere"));
+					}
+				}
+
 				// Optional SkyLight so shadows have ambient fill
 				const TSharedPtr<FJsonObject>* SkyLightObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("sky_light"), SkyLightObj) && SkyLightObj && SkyLightObj->IsValid())
@@ -477,22 +530,25 @@ namespace UE::UnrealHeadlessMCP
 						{
 							double Intensity = 0.5;
 							(*SkyLightObj)->TryGetNumberField(TEXT("intensity"), Intensity);
+							bool bRealTimeCapture = false;
+							(*SkyLightObj)->TryGetBoolField(TEXT("realtime_capture"), bRealTimeCapture);
 							SkyComp->SetMobility(EComponentMobility::Movable);
+							SkyComp->bRealTimeCapture = bRealTimeCapture;
 							SkyComp->SetIntensity(static_cast<float>(Intensity));
 							SkyComp->SetLightColor(ReadColor(*SkyLightObj, TEXT("color"), FLinearColor(0.25f, 0.35f, 0.55f)));
 							SkyComp->bLowerHemisphereIsBlack = false;
-							SkyComp->SetLowerHemisphereColor(FLinearColor(0.03f, 0.04f, 0.08f));
+							SkyComp->SetLowerHemisphereColor(FLinearColor(0.02f, 0.025f, 0.04f));
 						}
 					}
 				}
 
-				// Optional ExponentialHeightFog for atmospheric mood
+				// Optional ExponentialHeightFog (with optional Volumetric Fog)
 				const TSharedPtr<FJsonObject>* FogObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("fog"), FogObj) && FogObj && FogObj->IsValid())
 				{
 					FActorSpawnParameters SpawnParams;
 					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-					if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(FVector(0.0, 0.0, 100.0), FRotator::ZeroRotator, SpawnParams))
+					if (AExponentialHeightFog* Fog = World->SpawnActor<AExponentialHeightFog>(FVector(0.0, 0.0, 120.0), FRotator::ZeroRotator, SpawnParams))
 					{
 						Fog->SetActorLabel(TEXT("HeadlessFog"));
 						if (UExponentialHeightFogComponent* FogComp = Fog->GetComponent())
@@ -501,6 +557,83 @@ namespace UE::UnrealHeadlessMCP
 							(*FogObj)->TryGetNumberField(TEXT("density"), Density);
 							FogComp->SetFogDensity(static_cast<float>(Density));
 							FogComp->SetFogInscatteringColor(ReadColor(*FogObj, TEXT("color"), FLinearColor(0.04f, 0.06f, 0.14f)));
+
+							double HeightFalloff = 0.2;
+							if ((*FogObj)->TryGetNumberField(TEXT("height_falloff"), HeightFalloff))
+							{
+								FogComp->SetFogHeightFalloff(static_cast<float>(HeightFalloff));
+							}
+
+							bool bVolumetric = false;
+							if ((*FogObj)->TryGetBoolField(TEXT("volumetric"), bVolumetric) && bVolumetric)
+							{
+								FogComp->SetVolumetricFog(true);
+								FogComp->SetVolumetricFogScatteringDistribution(0.55f);
+								FogComp->SetVolumetricFogExtinctionScale(1.25f);
+								FogComp->SetVolumetricFogDistance(8000.0f);
+							}
+						}
+					}
+				}
+
+				// Optional Unbound PostProcessVolume for Lumen GI/Reflections, Bloom, Filmic Contrast, and Monochrome Grade
+				const TSharedPtr<FJsonObject>* PostProcessObj = nullptr;
+				if (Params->TryGetObjectField(TEXT("post_process"), PostProcessObj) && PostProcessObj && PostProcessObj->IsValid())
+				{
+					FActorSpawnParameters SpawnParams;
+					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					if (APostProcessVolume* PPV = World->SpawnActor<APostProcessVolume>(FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams))
+					{
+						PPV->SetActorLabel(TEXT("HeadlessPostProcess"));
+						PPV->bUnbound = true;
+
+						FPostProcessSettings& S = PPV->Settings;
+						S.bOverride_DynamicGlobalIlluminationMethod = true;
+						S.DynamicGlobalIlluminationMethod = EDynamicGlobalIlluminationMethod::Lumen;
+						S.bOverride_ReflectionMethod = true;
+						S.ReflectionMethod = EReflectionMethod::Lumen;
+						S.bOverride_LumenFinalGatherQuality = true;
+						S.LumenFinalGatherQuality = 2.0f;
+						S.bOverride_LumenReflectionQuality = true;
+						S.LumenReflectionQuality = 2.0f;
+
+						double BloomIntensity = 0.9;
+						if ((*PostProcessObj)->TryGetNumberField(TEXT("bloom_intensity"), BloomIntensity))
+						{
+							S.bOverride_BloomIntensity = true;
+							S.BloomIntensity = static_cast<float>(BloomIntensity);
+						}
+
+						double Saturation = 1.0;
+						if ((*PostProcessObj)->TryGetNumberField(TEXT("saturation"), Saturation))
+						{
+							S.bOverride_ColorSaturation = true;
+							S.ColorSaturation = FVector4(Saturation, Saturation, Saturation, 1.0);
+						}
+
+						double Contrast = 1.0;
+						if ((*PostProcessObj)->TryGetNumberField(TEXT("contrast"), Contrast))
+						{
+							S.bOverride_ColorContrast = true;
+							S.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.0);
+						}
+
+						double Vignette = 0.4;
+						if ((*PostProcessObj)->TryGetNumberField(TEXT("vignette"), Vignette))
+						{
+							S.bOverride_VignetteIntensity = true;
+							S.VignetteIntensity = static_cast<float>(Vignette);
+						}
+
+						double ExposureBias = 0.0;
+						if ((*PostProcessObj)->TryGetNumberField(TEXT("exposure_bias"), ExposureBias))
+						{
+							S.bOverride_AutoExposureBias = true;
+							S.AutoExposureBias = static_cast<float>(ExposureBias);
+							S.bOverride_AutoExposureMinBrightness = true;
+							S.AutoExposureMinBrightness = 0.25f;
+							S.bOverride_AutoExposureMaxBrightness = true;
+							S.AutoExposureMaxBrightness = 1.8f;
 						}
 					}
 				}

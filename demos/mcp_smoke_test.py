@@ -60,7 +60,7 @@ class McpClient:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Smoke-test Unreal-Headless-MCP daemon")
     parser.add_argument("--url", default="http://127.0.0.1:8000/mcp")
-    parser.add_argument("--scene", default=str(Path(__file__).with_name("neon-alley.json")))
+    parser.add_argument("--scene", default=str(Path(__file__).with_name("portal-canyon.json")))
     args = parser.parse_args()
 
     client = McpClient(args.url)

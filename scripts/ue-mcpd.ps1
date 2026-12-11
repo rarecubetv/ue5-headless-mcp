@@ -4,7 +4,7 @@ param(
     [string]$Command = "start",
     [int]$Port = 8000,
     [switch]$Offscreen,
-    [string]$Map = "/Game/Maps/NeonAlleyHeadless",
+    [string]$Map = "/Game/Maps/PortalCanyon",
     [string]$UeDir = ""
 )
 

@@ -14,9 +14,9 @@ Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server an
 **`ue5-headless-mcp`** turns UE 5.9 into a lightweight, laptop-friendly, AI-native terminal daemon:
 
 - **Persistent Headless MCP Daemon (`McpDaemonCommandlet`):** Boots in `-nullrhi` (zero Slate GUI, zero Metal/DirectX viewport spin) or `-RenderOffscreen` (on-demand rendering), prints the EULA §7 disclosure banner, and serves MCP over HTTP/SSE (`http://127.0.0.1:8000/mcp`).
-- **"Unreal as Code" Declarative Scene Tools:**
+- **"Unreal as Code" Declarative Scene & Procedural 3D Tools:**
   - `headless_status` — RHI mode, physical RAM footprint, uptime, active world, and tool count.
-  - `headless_apply_scene` — declaratively build/reset a level from JSON (`actors` with persistent colored materials, movable `lights`, `sky_light`, `fog`, `player_start`, and `.umap` save).
+  - `headless_apply_scene` — declaratively build/reset a level from JSON (`actors` with procedural 3D meshes, PBR + HDR emissive materials, movable `lights`, `sky_atmosphere`, `sky_light`, volumetric `fog`, Lumen `post_process`, `player_start`, and `.umap` save).
   - `headless_inspect_scene` — export the live world back as clean, Git-diffable JSON.
   - `headless_shutdown` — graceful daemon exit.
 - **Slim 16 GB Laptop Build Kit:**
@@ -57,11 +57,11 @@ Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server an
 # 3. Start the headless MCP daemon (no Unreal Editor GUI, ~1 GB RAM)
 ./scripts/ue-mcpd start --port 8000
 
-# 4. In another terminal, build & inspect the Neon Alley scene over live MCP
+# 4. In another terminal, procedurally build & save the Portal Canyon 3D demo over live MCP (< 1s)
 ./scripts/ue-mcpd demo
 
-# 5. Open the generated map in a playable 3D Metal window (WASD + Q/E + mouse-look)
-./scripts/ue-mcpd play /Game/Maps/NeonAlleyHeadless
+# 5. Open the generated map in a playable high-end Lumen Metal window (WASD + Q/E + mouse-look)
+./scripts/ue-mcpd play /Game/Maps/PortalCanyon
 ```
 
 Need on-demand GPU snapshots (`SceneCaptureToolset`) without opening the editor GUI?
@@ -113,12 +113,12 @@ You can opt into any other UE 5.9 subsystem by adding its plugin name to `Enable
 
 ## Repository Layout
 
-- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet` + MCP tools (`headless_status`, `headless_apply_scene`, `headless_inspect_scene`, `headless_shutdown`)
+- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet`, `HeadlessProceduralBuilder` (procedural `PortalRing`, `GlowRing`, `Octahedron`, `SteppedPedestal`, `CanyonTerrain`, `BasaltCliff`, `Boulder`, `M_HeadlessPBR`), and MCP tools (`headless_status`, `headless_apply_scene`, `headless_inspect_scene`, `headless_shutdown`)
 - `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` — Lean desktop Editor target (`bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`)
 - `HeadlessDemo/Source/HeadlessDemo/` — Playable `AHeadlessDemoGameMode` (`ADefaultPawn` fly-cam)
 - `config/BuildConfiguration.mac16gb.xml` — 16 GB Apple Silicon UBT profile
 - `scripts/` — macOS bash (`setup-mac-slim.sh`, `build-mac-slim.sh`, `ue-mcpd`) and Windows PowerShell (`setup-win-slim.ps1`, `build-win-slim.ps1`, `ue-mcpd.ps1`)
-- `demos/neon-alley.json` & `demos/mcp_smoke_test.py` — declarative JSON scene spec & zero-dependency MCP smoke test
+- `demos/portal-canyon.json`, `demos/neon-alley.json` & `demos/mcp_smoke_test.py` — declarative JSON scene specs & zero-dependency MCP smoke test
 
 ---
 

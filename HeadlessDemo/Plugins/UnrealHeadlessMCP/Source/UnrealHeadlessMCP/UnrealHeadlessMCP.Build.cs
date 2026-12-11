@@ -20,7 +20,9 @@ public class UnrealHeadlessMCP : ModuleRules
 			"Json",
 			"JsonUtilities",
 			"RHI",
-			"Projects"
+			"Projects",
+			"MeshDescription",
+			"StaticMeshDescription"
 		});
 	}
 }

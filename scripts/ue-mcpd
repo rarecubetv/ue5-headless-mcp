@@ -83,7 +83,7 @@ case "$CMD" in
     python3 "$ROOT_DIR/demos/mcp_smoke_test.py" "$@"
     ;;
   play)
-    MAP="${1:-/Game/Maps/NeonAlleyHeadless}"
+    MAP="${1:-/Game/Maps/PortalCanyon}"
     shift || true
     BIN="$(find_gui_bin)" || {
       echo "ERROR: No compiled HeadlessAIEditor.app binary found."
@@ -91,10 +91,10 @@ case "$CMD" in
     }
     echo "Launching playable 3D Metal window for $MAP (WASD + Q/E + mouse-look)..."
     exec "$BIN" "$PROJECT_FILE" "$MAP" \
-      -game -windowed -ResX=1280 -ResY=720 "$@"
+      -game -windowed -ResX=1440 -ResY=900 -ExecCmds="DisableAllScreenMessages" "$@"
     ;;
   editor)
-    MAP="${1:-/Game/Maps/NeonAlleyHeadless}"
+    MAP="${1:-/Game/Maps/PortalCanyon}"
     shift || true
     BIN="$(find_gui_bin)" || {
       echo "ERROR: No compiled HeadlessAIEditor.app binary found."
@@ -106,9 +106,9 @@ case "$CMD" in
   *)
     echo "Usage:"
     echo "  $0 start [--offscreen] [--port 8000] [extra UE args...]"
-    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/neon-alley.json]"
-    echo "  $0 play [/Game/Maps/NeonAlleyHeadless] [extra UE args...]"
-    echo "  $0 editor [/Game/Maps/NeonAlleyHeadless] [extra UE args...]"
+    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json]"
+    echo "  $0 play [/Game/Maps/PortalCanyon] [extra UE args...]"
+    echo "  $0 editor [/Game/Maps/PortalCanyon] [extra UE args...]"
     exit 1
     ;;
 esac
