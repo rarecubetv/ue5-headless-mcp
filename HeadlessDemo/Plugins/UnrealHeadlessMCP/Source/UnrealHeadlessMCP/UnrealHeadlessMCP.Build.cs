@@ -4,7 +4,7 @@ public class UnrealHeadlessMCP : ModuleRules
 {
 	public UnrealHeadlessMCP(ReadOnlyTargetRules Target) : base(Target)
 	{
-		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
 		PublicDependencyModuleNames.AddRange(new string[]
 		{
@@ -17,6 +17,8 @@ public class UnrealHeadlessMCP : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[]
 		{
 			"UnrealEd",
+			"AssetTools",
+			"ImageWrapper",
 			"Json",
 			"JsonUtilities",
 			"RHI",

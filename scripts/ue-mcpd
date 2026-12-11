@@ -106,6 +106,9 @@ case "$CMD" in
   demo)
     python3 "$ROOT_DIR/demos/mcp_smoke_test.py" "$@"
     ;;
+  fal)
+    python3 "$ROOT_DIR/scripts/fal-to-ue.py" "$@"
+    ;;
   play)
     MAP="${1:-/Game/Maps/PortalCanyon}"
     shift || true
@@ -151,6 +154,7 @@ case "$CMD" in
     echo "Usage:"
     echo "  $0 start [--offscreen] [--port 8000] [extra UE args...]"
     echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json] [--shutdown]"
+    echo "  $0 fal --mode mesh|skybox --prompt \"...\" [--local-file model.glb] [--save-map /Game/Maps/...]"
     echo "  $0 play [/Game/Maps/PortalCanyon] [extra UE args...]"
     echo "  $0 editor [/Game/Maps/PortalCanyon] [extra UE args...]"
     echo "  $0 package-web [output_dir] [extra UAT args...]"

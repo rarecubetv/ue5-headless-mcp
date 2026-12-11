@@ -14,11 +14,16 @@ Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server (`
 **`ue5-headless-mcp`** composes cleanly on top of upstream UE `5.9.0-release` with **no engine source forks**:
 
 - **Persistent Headless MCP Daemon (`McpDaemonCommandlet`):** Boots in `-nullrhi` (no Slate GUI, no GPU viewport spin, zero first-boot shader compilation) or `-RenderOffscreen` (on-demand offscreen rendering), serving UE 5.9's native Streamable HTTP/SSE MCP endpoint on any chosen port (`http://127.0.0.1:8000/mcp`).
-- **Declarative "Unreal as Code" MCP Tools (`UnrealHeadlessMCP`):**
+- **Declarative + Incremental "Unreal as Code" MCP Tools (`UnrealHeadlessMCP` — 9 tools):**
   - `headless_status` — RHI mode, physical RSS memory (`FPlatformMemory::GetStats`), uptime, active world, and registered MCP tool count.
-  - `headless_apply_scene` — declaratively build/reset levels from JSON: procedural watertight outward-wound meshes with per-poly collision (`CTF_UseComplexAsSimple`) and Mesh Distance Fields, PBR + HDR emissive + world-space procedural ALU breakup material (`M_HeadlessPBR`), movable lights, `SkyAtmosphere`, `SkyLight`, `ExponentialHeightFog`, Lumen `PostProcessVolume`, `PlayerStart`, and `.umap` save.
-  - `headless_inspect_scene` — export active world actors, transforms, meshes, and lights as clean Git-diffable JSON.
+  - `headless_apply_scene` — declaratively build/reset levels from JSON: procedural watertight outward-wound meshes, inline `.glb` `source_file` imports, `skybox_file` 360° equirect skyboxes, per-poly collision (`CTF_UseComplexAsSimple`), Mesh Distance Fields, PBR + HDR emissive + world-space procedural ALU breakup material (`M_HeadlessPBR`), movable lights, `SkyAtmosphere`, `SkyLight`, `ExponentialHeightFog`, Lumen `PostProcessVolume`, `GameMode` override, `PlayerStart`, tags, and `.umap` save.
+  - `headless_import_asset` — native headless glTF 2.0 (`.glb`, with embedded `baseColorTexture` extraction + collision + Distance Fields) and image (`.png`/`.jpg` texture or 360° equirect skybox) importer under `-nullrhi`, plus generic `AssetTools` fallback.
+  - `headless_upsert_actor` / `headless_delete_actor` — surgical incremental level editing by actor label without resetting the map.
+  - `headless_set_game_mode` / `headless_save_map` — switch per-level `WorldSettings` GameMode overrides and persist `.umap` changes on demand.
+  - `headless_inspect_scene` — export active world actors, transforms, tags, meshes, lights, and GameMode as clean Git-diffable JSON.
   - `headless_shutdown` — graceful commandlet exit.
+- **Zero-Dependency `fal.ai` Generative Asset Bridge (`scripts/fal-to-ue.py`):**
+  - Generates 3D `.glb` assets (`fal-ai/flux/schnell` → `fal-ai/hunyuan3d/v2`, or any `--model` such as `fal-ai/trellis`) and 360° equirectangular skyboxes/textures on `fal.ai`'s Queue API, then imports & spawns them directly into the running headless UE 5.9 daemon over MCP at ~980 MB RAM (zero GUI, zero heavy Interchange plugin bloat). Also supports `--local-file` for offline/CI `.glb` testing.
 - **Playable First-Person Rig & Shader-Progress HUD:**
   - `AHeadlessFirstPersonCharacter` (`ACharacter` capsule collision, gravity, stair climbing, sprint, jump, subtle head-bob, `F` Walk/Fly toggle, `Tab` mouse capture toggle, `H` HUD toggle).
   - `AHeadlessDemoHUD` polls `GShaderCompilingManager->GetNumRemainingJobs()` and renders a centered progress overlay whenever GPU shaders are warming so users never see an unexplained black screen.
@@ -74,6 +79,32 @@ Measured on UE `5.9.0-release` (`HeadlessAIEditor`, Mac arm64 Development):
 Need on-demand GPU captures (`SceneCaptureToolset`) without opening the editor GUI?
 ```bash
 ./scripts/ue-mcpd start --offscreen --port 8000
+```
+
+### Generative 3D & Skybox Pipeline (`fal.ai` → Headless UE 5.9 MCP)
+
+UE 5.9's **Unreal Canvas** integrates `fal.ai` via a separate local `unrealcanvas-server` sidecar + `UnrealCanvasBridge` MCP tools (`SpawnMeshAt`, `SetSkybox`, `ExportAsset`). With **`ue5-headless-mcp`**, agents can either enable `UnrealCanvasBridge` + `GaussianSplat` in `HeadlessAIEditor.Target.cs` **or** drive `fal.ai` directly from the terminal with **zero GUI and zero sidecar** at ~980 MB RAM:
+
+```bash
+export FAL_KEY="your-fal-api-key"
+
+# 1. Text -> 3D .glb (Flux -> Hunyuan3D v2) -> native headless UStaticMesh + embedded Texture2D + collision -> spawn & save
+./scripts/ue-mcpd fal \
+  --mode mesh \
+  --prompt "weathered obsidian sci-fi obelisk with glowing cyan runes" \
+  --name FalObelisk \
+  --location 450,250,0 \
+  --save-map /Game/Maps/PortalCanyon
+
+# 2. Text -> 2:1 360° equirectangular skybox (Flux) -> headless UTexture2D + unlit skybox sphere
+./scripts/ue-mcpd fal \
+  --mode skybox \
+  --prompt "crimson and indigo alien desert twilight sky with twin moons" \
+  --name FalTwilightSky \
+  --save-map /Game/Maps/PortalCanyon
+
+# 3. Offline / CI test with any local .glb (no FAL_KEY required)
+./scripts/ue-mcpd fal --mode mesh --local-file ./my_prop.glb --name MyProp
 ```
 
 ### Connect Any MCP Client (Claude Code, Cursor, Custom Agents)
@@ -132,6 +163,7 @@ Enable any UE 5.9 subsystem by adding its plugin name to `EnablePlugins` in `Hea
 | **Materials & Texture Graph** | `TextureGraphToolset` |
 | **Cinematics & Offline Rendering** | `MovieRenderPipelineToolset`, `SequencerAnimMixerToolset` |
 | **Gameplay, AI & Physics** | `PhysicsToolsets`, `AIModuleToolset`, `StateTreeToolset`, `NavMeshToolset`, `GASToolsets` |
+| **Unreal Canvas (`fal.ai` / GenAI Sidecar Bridge)** | `UnrealCanvasBridge`, `UnrealCanvasGraph`, `GLTFExporter`, `GaussianSplat` |
 | **Native Gaussian Splatting** | `GaussianSplat` |
 
 *(Note: Authoring, editing, compiling, and saving assets works under `-nullrhi`; use `--offscreen` or `./scripts/ue-mcpd play` whenever you want GPU rendering, captures, or shader previews.)*
@@ -155,12 +187,12 @@ UE 5.9 ships a native `Wasm` platform (`Engine/Platforms/Wasm`) compiling projec
 
 ## Repository Layout
 
-- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet`, `HeadlessProceduralBuilder` (watertight outward-wound `PortalRing`, `GlowRing`, `PedestalGlowRing`, `Octahedron`, `SteppedPedestal`, `CanyonTerrain`, `BasaltCliff`, `Boulder`, per-poly collision, `M_HeadlessPBR`), and MCP tools (`headless_status`, `headless_apply_scene`, `headless_inspect_scene`, `headless_shutdown`)
+- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet`, `HeadlessProceduralBuilder` (watertight outward-wound procedural meshes + per-poly collision + `M_HeadlessPBR`), `HeadlessAssetImporter` (native headless glTF 2.0 `.glb` + embedded texture/skybox importer), and 9 agentic MCP tools
 - `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` — Lean Desktop Editor target (`bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`)
 - `HeadlessDemo/Source/HeadlessDemo.Target.cs` — Standalone Game target for Desktop & UE 5.9 Wasm/WebGPU packaging
 - `HeadlessDemo/Source/HeadlessDemo/` — Playable `AHeadlessFirstPersonCharacter`, `AHeadlessDemoHUD` (live shader-compile progress + controls pill), and `AHeadlessDemoGameMode`
 - `config/BuildConfiguration.mac16gb.xml` — 16 GB Apple Silicon UBT profile
-- `scripts/` — macOS bash (`setup-mac-slim.sh`, `build-mac-slim.sh`, `ue-mcpd`) and Windows PowerShell (`setup-win-slim.ps1`, `build-win-slim.ps1`, `ue-mcpd.ps1`)
+- `scripts/` — macOS bash (`setup-mac-slim.sh`, `build-mac-slim.sh`, `ue-mcpd`), Windows PowerShell (`setup-win-slim.ps1`, `build-win-slim.ps1`, `ue-mcpd.ps1`), and `fal-to-ue.py` (`fal.ai` → headless UE 5.9 MCP bridge)
 - `demos/portal-canyon.json`, `demos/neon-alley.json` & `demos/mcp_smoke_test.py` — declarative JSON scene specs & zero-dependency Streamable HTTP MCP smoke test
 
 ---

@@ -1,5 +1,6 @@
 #include "UnrealHeadlessMCPTools.h"
 #include "UnrealHeadlessMCPModule.h"
+#include "HeadlessAssetImporter.h"
 #include "HeadlessProceduralBuilder.h"
 
 #include "IModelContextProtocolModule.h"
@@ -28,16 +29,20 @@
 #include "Engine/SpotLight.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FileHelpers.h"
+#include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerStart.h"
+#include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformTime.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/EngineVersion.h"
+#include "Misc/PackageName.h"
 #include "RHI.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -129,6 +134,225 @@ namespace UE::UnrealHeadlessMCP
 			};
 		}
 
+		AActor* FindActorByLabel(UWorld* World, const FString& Label)
+		{
+			if (!World || Label.IsEmpty())
+			{
+				return nullptr;
+			}
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				if (IsValid(*It) && (*It)->GetActorLabel().Equals(Label, ESearchCase::CaseSensitive))
+				{
+					return *It;
+				}
+			}
+			return nullptr;
+		}
+
+		bool ApplyGameModeOverride(UWorld* World, const FString& ClassPath, FString& OutError)
+		{
+			if (!World || ClassPath.IsEmpty())
+			{
+				OutError = TEXT("Invalid world or empty game_mode class path.");
+				return false;
+			}
+			UClass* LoadedClass = LoadClass<AGameModeBase>(nullptr, *ClassPath);
+			if (!LoadedClass)
+			{
+				OutError = FString::Printf(TEXT("Could not load GameMode class: %s"), *ClassPath);
+				return false;
+			}
+			if (AWorldSettings* WS = World->GetWorldSettings())
+			{
+				WS->DefaultGameMode = LoadedClass;
+				WS->MarkPackageDirty();
+				return true;
+			}
+			OutError = TEXT("WorldSettings unavailable on active world.");
+			return false;
+		}
+
+		void ApplyActorTags(AActor* Actor, const TSharedPtr<FJsonObject>& Spec)
+		{
+			if (!Actor || !Spec.IsValid())
+			{
+				return;
+			}
+			const TArray<TSharedPtr<FJsonValue>>* TagsArr = nullptr;
+			if (Spec->TryGetArrayField(TEXT("tags"), TagsArr) && TagsArr)
+			{
+				Actor->Tags.Reset();
+				for (const TSharedPtr<FJsonValue>& V : *TagsArr)
+				{
+					FString TagStr;
+					if (V.IsValid() && V->TryGetString(TagStr) && !TagStr.IsEmpty())
+					{
+						Actor->Tags.AddUnique(FName(*TagStr));
+					}
+				}
+			}
+		}
+
+		void ApplySurfaceMaterial(AStaticMeshActor* MeshActor, UStaticMeshComponent* MeshComp, const TSharedPtr<FJsonObject>& Spec)
+		{
+			if (!MeshActor || !MeshComp || !Spec.IsValid())
+			{
+				return;
+			}
+
+			FVector ColorVec = FVector::ZeroVector;
+			FVector EmissiveVec = FVector::ZeroVector;
+			double MetallicVal = 0.0;
+			double RoughnessVal = 0.65;
+			double NoiseStrengthVal = 0.35;
+			FString TextureAssetPath;
+
+			const bool bHasColor = ReadVector3(Spec, TEXT("color"), ColorVec);
+			const bool bHasEmissive = ReadVector3(Spec, TEXT("emissive"), EmissiveVec);
+			const bool bHasMetallic = Spec->TryGetNumberField(TEXT("metallic"), MetallicVal);
+			const bool bHasRoughness = Spec->TryGetNumberField(TEXT("roughness"), RoughnessVal);
+			const bool bHasNoiseStrength = Spec->TryGetNumberField(TEXT("noise_strength"), NoiseStrengthVal);
+			const bool bHasTexture = Spec->TryGetStringField(TEXT("texture"), TextureAssetPath) && !TextureAssetPath.IsEmpty();
+
+			if (!bHasColor && !bHasEmissive && !bHasMetallic && !bHasRoughness && !bHasNoiseStrength && !bHasTexture)
+			{
+				return;
+			}
+
+			UMaterial* MasterMat = bHasTexture ? GetOrCreateTexturedPBRMaterial() : GetOrCreateHeadlessPBRMaterial();
+			if (!MasterMat)
+			{
+				return;
+			}
+
+			UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(MeshActor);
+			MIC->SetParentEditorOnly(MasterMat);
+
+			if (bHasTexture)
+			{
+				if (UTexture2D* Tex = LoadObject<UTexture2D>(nullptr, *TextureAssetPath))
+				{
+					MIC->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("BaseColorTexture")), Tex);
+				}
+			}
+			if (bHasColor)
+			{
+				MIC->SetVectorParameterValueEditorOnly(
+					FMaterialParameterInfo(TEXT("BaseColor")),
+					FLinearColor(static_cast<float>(ColorVec.X), static_cast<float>(ColorVec.Y), static_cast<float>(ColorVec.Z), 1.0f));
+			}
+			if (bHasEmissive)
+			{
+				MIC->SetVectorParameterValueEditorOnly(
+					FMaterialParameterInfo(TEXT("EmissiveColor")),
+					FLinearColor(static_cast<float>(EmissiveVec.X), static_cast<float>(EmissiveVec.Y), static_cast<float>(EmissiveVec.Z), 1.0f));
+			}
+			if (bHasMetallic)
+			{
+				MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Metallic")), static_cast<float>(MetallicVal));
+			}
+			if (bHasRoughness)
+			{
+				MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Roughness")), static_cast<float>(RoughnessVal));
+			}
+			if (bHasNoiseStrength && !bHasTexture)
+			{
+				MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("NoiseStrength")), static_cast<float>(NoiseStrengthVal));
+			}
+			MIC->PostEditChange();
+			MeshComp->SetMaterial(0, MIC);
+		}
+
+		UStaticMesh* ResolveMeshFromSpec(
+			const TSharedPtr<FJsonObject>& Spec,
+			bool bRebuildAssets,
+			FString& OutWarning)
+		{
+			// Support inline external .glb import directly via "source_file"
+			FString SourceFile;
+			if (Spec->TryGetStringField(TEXT("source_file"), SourceFile) && !SourceFile.IsEmpty())
+			{
+				FString DestFolder = TEXT("/Game/Generated");
+				Spec->TryGetStringField(TEXT("dest_folder"), DestFolder);
+				FString AssetName;
+				Spec->TryGetStringField(TEXT("asset_name"), AssetName);
+				if (AssetName.IsEmpty())
+				{
+					Spec->TryGetStringField(TEXT("label"), AssetName);
+				}
+				double ImportScale = 1.0;
+				Spec->TryGetNumberField(TEXT("import_scale"), ImportScale);
+				bool bCollision = true;
+				Spec->TryGetBoolField(TEXT("collision"), bCollision);
+
+				const FImportedAssetResult Imp = ImportExternalAsset(SourceFile, DestFolder, AssetName, static_cast<float>(ImportScale), bCollision);
+				if (!Imp.bSuccess)
+				{
+					OutWarning = Imp.Error;
+					return nullptr;
+				}
+				return LoadObject<UStaticMesh>(nullptr, *Imp.AssetPath);
+			}
+
+			FString ShapeOrMesh = TEXT("Cube");
+			Spec->TryGetStringField(TEXT("shape_or_mesh"), ShapeOrMesh);
+			if (UStaticMesh* Proc = GetOrCreateProceduralMesh(ShapeOrMesh, bRebuildAssets))
+			{
+				return Proc;
+			}
+			const FString MeshPath = ResolvePrimitiveMeshPath(ShapeOrMesh);
+			UStaticMesh* Loaded = LoadObject<UStaticMesh>(nullptr, *MeshPath);
+			if (!Loaded)
+			{
+				OutWarning = FString::Printf(TEXT("Could not load mesh: %s"), *MeshPath);
+			}
+			return Loaded;
+		}
+
+		AStaticMeshActor* SpawnOrUpdateSkyboxSphere(UWorld* World, UTexture2D* SkyTex, float Exposure, const FString& Label)
+		{
+			if (!World || !SkyTex)
+			{
+				return nullptr;
+			}
+
+			UStaticMesh* SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+			UMaterial* SkyMaster = GetOrCreateSkyboxMaterial();
+			if (!SphereMesh || !SkyMaster)
+			{
+				return nullptr;
+			}
+
+			AStaticMeshActor* SkyActor = Cast<AStaticMeshActor>(FindActorByLabel(World, Label));
+			if (!SkyActor)
+			{
+				FActorSpawnParameters SpawnParams;
+				SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+				SkyActor = World->SpawnActor<AStaticMeshActor>(FVector::ZeroVector, FRotator::ZeroRotator, SpawnParams);
+				if (!SkyActor)
+				{
+					return nullptr;
+				}
+				SkyActor->SetActorLabel(Label);
+			}
+
+			UStaticMeshComponent* MeshComp = SkyActor->GetStaticMeshComponent();
+			MeshComp->SetMobility(EComponentMobility::Movable);
+			MeshComp->SetStaticMesh(SphereMesh);
+			MeshComp->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+			MeshComp->SetCastShadow(false);
+			SkyActor->SetActorScale3D(FVector(500.0, 500.0, 500.0));
+
+			UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(SkyActor);
+			MIC->SetParentEditorOnly(SkyMaster);
+			MIC->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("SkyboxTexture")), SkyTex);
+			MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Exposure")), Exposure);
+			MIC->PostEditChange();
+			MeshComp->SetMaterial(0, MIC);
+			return SkyActor;
+		}
+
 		// ---------------------------------------------------------------------
 		// 1. headless_status
 		// ---------------------------------------------------------------------
@@ -138,7 +362,7 @@ namespace UE::UnrealHeadlessMCP
 
 			virtual FString GetDescription() const override
 			{
-				return TEXT("Returns runtime status of the Unreal-Headless-MCP daemon: fork disclosure, UE version, RHI mode, RAM usage, uptime, active world, and MCP tool count.");
+				return TEXT("Returns runtime status of the ue5-headless-mcp daemon: EULA disclosure, UE version, RHI mode, RAM usage, uptime, active world, and MCP tool count.");
 			}
 
 			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
@@ -183,7 +407,7 @@ namespace UE::UnrealHeadlessMCP
 
 			virtual FString GetDescription() const override
 			{
-				return TEXT("Exports all actors in the active Unreal world (label, class, transform, bounds, mesh, light intensity/color) as clean diffable JSON.");
+				return TEXT("Exports all actors in the active Unreal world (label, class, transform, tags, mesh, light intensity/color, and WorldSettings GameMode) as clean Git-diffable JSON.");
 			}
 
 			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
@@ -214,6 +438,16 @@ namespace UE::UnrealHeadlessMCP
 					Item->SetArrayField(TEXT("rotation"), MakeVectorJson(FVector(Rot.Pitch, Rot.Yaw, Rot.Roll)));
 					Item->SetArrayField(TEXT("scale"), MakeVectorJson(Xform.GetScale3D()));
 
+					if (!Actor->Tags.IsEmpty())
+					{
+						TArray<TSharedPtr<FJsonValue>> TagVals;
+						for (const FName& T : Actor->Tags)
+						{
+							TagVals.Add(MakeShared<FJsonValueString>(T.ToString()));
+						}
+						Item->SetArrayField(TEXT("tags"), TagVals);
+					}
+
 					if (const AStaticMeshActor* MeshActor = Cast<AStaticMeshActor>(Actor))
 					{
 						if (const UStaticMeshComponent* Comp = MeshActor->GetStaticMeshComponent())
@@ -237,6 +471,10 @@ namespace UE::UnrealHeadlessMCP
 
 				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
 				Out->SetStringField(TEXT("world"), World->GetName());
+				if (AWorldSettings* WS = World->GetWorldSettings())
+				{
+					Out->SetStringField(TEXT("game_mode"), WS->DefaultGameMode ? WS->DefaultGameMode->GetPathName() : TEXT("Default"));
+				}
 				Out->SetNumberField(TEXT("count"), ActorsArray.Num());
 				Out->SetArrayField(TEXT("actors"), ActorsArray);
 				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
@@ -252,7 +490,7 @@ namespace UE::UnrealHeadlessMCP
 
 			virtual FString GetDescription() const override
 			{
-				return TEXT("Declaratively builds or updates an Unreal Engine 5.9 scene from a JSON spec containing meshes/primitives, lights (Directional/Point/Spot), optional reset, and optional .umap save path.");
+				return TEXT("Declaratively builds a UE 5.9 level from JSON: procedural/static/GLB meshes, PBR/emissive/textured materials, lights, SkyAtmosphere, SkyLight, Fog, Lumen PostProcess, GameMode override, PlayerStart, tags, and .umap save.");
 			}
 
 			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
@@ -264,19 +502,24 @@ namespace UE::UnrealHeadlessMCP
 				ClearProp.Set(TEXT("description"), TEXT("If true, creates a fresh blank map before spawning actors."));
 				Props.Set(TEXT("clear_existing"), ClearProp);
 
+				FJsonDomBuilder::FObject GameModeProp;
+				GameModeProp.Set(TEXT("type"), TEXT("string"));
+				GameModeProp.Set(TEXT("description"), TEXT("Optional GameMode class path (e.g. /Script/HeadlessDemo.HeadlessTopDownGameMode)."));
+				Props.Set(TEXT("game_mode"), GameModeProp);
+
 				FJsonDomBuilder::FObject ActorsProp;
 				ActorsProp.Set(TEXT("type"), TEXT("array"));
-				ActorsProp.Set(TEXT("description"), TEXT("List of mesh/primitive actors: {label, shape_or_mesh, location:[x,y,z], rotation:[p,y,r], scale:[x,y,z]}"));
+				ActorsProp.Set(TEXT("description"), TEXT("Mesh/primitive/GLB actors: {label, shape_or_mesh|source_file, location, rotation, scale, color, emissive, metallic, roughness, collision, tags}"));
 				Props.Set(TEXT("actors"), ActorsProp);
 
 				FJsonDomBuilder::FObject LightsProp;
 				LightsProp.Set(TEXT("type"), TEXT("array"));
-				LightsProp.Set(TEXT("description"), TEXT("List of lights: {label, type:'Directional'|'Point'|'Spot', location:[x,y,z], rotation:[p,y,r], intensity, color:[r,g,b], attenuation_radius}"));
+				LightsProp.Set(TEXT("description"), TEXT("Lights: {label, type:'Directional'|'Point'|'Spot', location, rotation, intensity, color, attenuation_radius, atmosphere_sun}"));
 				Props.Set(TEXT("lights"), LightsProp);
 
 				FJsonDomBuilder::FObject SaveProp;
 				SaveProp.Set(TEXT("type"), TEXT("string"));
-				SaveProp.Set(TEXT("description"), TEXT("Optional package path (e.g. /Game/Maps/GeneratedScene) to save the resulting .umap."));
+				SaveProp.Set(TEXT("description"), TEXT("Optional package path (e.g. /Game/Maps/NeonArena) to save the resulting .umap."));
 				Props.Set(TEXT("save_map"), SaveProp);
 
 				FJsonDomBuilder::FObject Schema;
@@ -316,6 +559,35 @@ namespace UE::UnrealHeadlessMCP
 				int32 SpawnedLights = 0;
 				TArray<TSharedPtr<FJsonValue>> Warnings;
 
+				// Optional per-map GameMode override on WorldSettings
+				FString GameModePath;
+				if (Params->TryGetStringField(TEXT("game_mode"), GameModePath) && !GameModePath.IsEmpty())
+				{
+					FString GmErr;
+					if (!ApplyGameModeOverride(World, GameModePath, GmErr))
+					{
+						Warnings.Add(MakeShared<FJsonValueString>(GmErr));
+					}
+				}
+
+				// Optional equirectangular skybox image file (e.g. generated by fal.ai Flux)
+				FString SkyboxFile;
+				if (Params->TryGetStringField(TEXT("skybox_file"), SkyboxFile) && !SkyboxFile.IsEmpty())
+				{
+					const FImportedAssetResult SkyImp = ImportTextureFromFile(SkyboxFile, TEXT("/Game/Generated/Skyboxes"), TEXT("T_GeneratedSkybox"), true);
+					if (SkyImp.bSuccess)
+					{
+						if (UTexture2D* SkyTex = LoadObject<UTexture2D>(nullptr, *SkyImp.AssetPath))
+						{
+							SpawnOrUpdateSkyboxSphere(World, SkyTex, 1.0f, TEXT("HeadlessGeneratedSkybox"));
+						}
+					}
+					else
+					{
+						Warnings.Add(MakeShared<FJsonValueString>(SkyImp.Error));
+					}
+				}
+
 				const TArray<TSharedPtr<FJsonValue>>* ActorsArr = nullptr;
 				if (Params->TryGetArrayField(TEXT("actors"), ActorsArr) && ActorsArr)
 				{
@@ -327,19 +599,15 @@ namespace UE::UnrealHeadlessMCP
 							continue;
 						}
 
-						FString ShapeOrMesh = TEXT("Cube");
-						Spec->TryGetStringField(TEXT("shape_or_mesh"), ShapeOrMesh);
-
-						UStaticMesh* StaticMesh = GetOrCreateProceduralMesh(ShapeOrMesh, bRebuildAssets);
+						FString MeshWarn;
+						UStaticMesh* StaticMesh = ResolveMeshFromSpec(Spec, bRebuildAssets, MeshWarn);
 						if (!StaticMesh)
 						{
-							const FString MeshPath = ResolvePrimitiveMeshPath(ShapeOrMesh);
-							StaticMesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
-							if (!StaticMesh)
+							if (!MeshWarn.IsEmpty())
 							{
-								Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("Could not load mesh: %s"), *MeshPath)));
-								continue;
+								Warnings.Add(MakeShared<FJsonValueString>(MeshWarn));
 							}
+							continue;
 						}
 
 						FVector Location = FVector::ZeroVector;
@@ -365,52 +633,8 @@ namespace UE::UnrealHeadlessMCP
 								? UCollisionProfile::BlockAll_ProfileName
 								: UCollisionProfile::NoCollision_ProfileName);
 
-							// Apply persistent PBR + HDR Emissive material instance when any surface prop is provided
-							FVector ColorVec = FVector::ZeroVector;
-							FVector EmissiveVec = FVector::ZeroVector;
-							double MetallicVal = 0.0;
-							double RoughnessVal = 0.65;
-							double NoiseStrengthVal = 0.35;
-							const bool bHasColor = ReadVector3(Spec, TEXT("color"), ColorVec);
-							const bool bHasEmissive = ReadVector3(Spec, TEXT("emissive"), EmissiveVec);
-							const bool bHasMetallic = Spec->TryGetNumberField(TEXT("metallic"), MetallicVal);
-							const bool bHasRoughness = Spec->TryGetNumberField(TEXT("roughness"), RoughnessVal);
-							const bool bHasNoiseStrength = Spec->TryGetNumberField(TEXT("noise_strength"), NoiseStrengthVal);
-
-							if (bHasColor || bHasEmissive || bHasMetallic || bHasRoughness || bHasNoiseStrength)
-							{
-								if (UMaterial* MasterMat = GetOrCreateHeadlessPBRMaterial())
-								{
-									UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(MeshActor);
-									MIC->SetParentEditorOnly(MasterMat);
-									if (bHasColor)
-									{
-										MIC->SetVectorParameterValueEditorOnly(
-											FMaterialParameterInfo(TEXT("BaseColor")),
-											FLinearColor(static_cast<float>(ColorVec.X), static_cast<float>(ColorVec.Y), static_cast<float>(ColorVec.Z), 1.0f));
-									}
-									if (bHasEmissive)
-									{
-										MIC->SetVectorParameterValueEditorOnly(
-											FMaterialParameterInfo(TEXT("EmissiveColor")),
-											FLinearColor(static_cast<float>(EmissiveVec.X), static_cast<float>(EmissiveVec.Y), static_cast<float>(EmissiveVec.Z), 1.0f));
-									}
-									if (bHasMetallic)
-									{
-										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Metallic")), static_cast<float>(MetallicVal));
-									}
-									if (bHasRoughness)
-									{
-										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Roughness")), static_cast<float>(RoughnessVal));
-									}
-									if (bHasNoiseStrength)
-									{
-										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("NoiseStrength")), static_cast<float>(NoiseStrengthVal));
-									}
-									MIC->PostEditChange();
-									MeshComp->SetMaterial(0, MIC);
-								}
-							}
+							ApplySurfaceMaterial(MeshActor, MeshComp, Spec);
+							ApplyActorTags(MeshActor, Spec);
 
 							FString Label;
 							if (Spec->TryGetStringField(TEXT("label"), Label) && !Label.IsEmpty())
@@ -509,7 +733,6 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
-				// Optional PlayerStart for immediate -game walkthroughs
 				const TSharedPtr<FJsonObject>* PlayerStartObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("player_start"), PlayerStartObj) && PlayerStartObj && PlayerStartObj->IsValid())
 				{
@@ -525,7 +748,6 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
-				// Optional SkyAtmosphere for realistic twilight/horizon scattering
 				bool bSpawnSkyAtmosphere = false;
 				if (Params->TryGetBoolField(TEXT("sky_atmosphere"), bSpawnSkyAtmosphere) && bSpawnSkyAtmosphere)
 				{
@@ -537,7 +759,6 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
-				// Optional SkyLight so shadows have ambient fill
 				const TSharedPtr<FJsonObject>* SkyLightObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("sky_light"), SkyLightObj) && SkyLightObj && SkyLightObj->IsValid())
 				{
@@ -562,7 +783,6 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
-				// Optional ExponentialHeightFog (with optional Volumetric Fog)
 				const TSharedPtr<FJsonObject>* FogObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("fog"), FogObj) && FogObj && FogObj->IsValid())
 				{
@@ -596,7 +816,6 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
-				// Optional Unbound PostProcessVolume for Lumen GI/Reflections, Bloom, Filmic Contrast, and Monochrome Grade
 				const TSharedPtr<FJsonObject>* PostProcessObj = nullptr;
 				if (Params->TryGetObjectField(TEXT("post_process"), PostProcessObj) && PostProcessObj && PostProcessObj->IsValid())
 				{
@@ -689,7 +908,453 @@ namespace UE::UnrealHeadlessMCP
 		};
 
 		// ---------------------------------------------------------------------
-		// 4. headless_shutdown
+		// 4. headless_import_asset (Headless .glb / .png / .jpg / .fbx -> /Game/...)
+		// ---------------------------------------------------------------------
+		struct FHeadlessImportAssetTool final : IModelContextProtocolTool
+		{
+			virtual FString GetName() const override { return TEXT("headless_import_asset"); }
+
+			virtual FString GetDescription() const override
+			{
+				return TEXT("Headlessly imports a local .glb (e.g. from fal.ai Hunyuan3D/Trellis/Rodin), .png/.jpg (e.g. fal.ai Flux texture or 360 skybox), or .fbx into /Game/ under -nullrhi, with optional immediate level spawn or skybox application.");
+			}
+
+			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
+			{
+				FJsonDomBuilder::FObject Props;
+
+				FJsonDomBuilder::FObject FileProp;
+				FileProp.Set(TEXT("type"), TEXT("string"));
+				FileProp.Set(TEXT("description"), TEXT("Absolute local path to .glb, .png, .jpg, or supported asset file."));
+				Props.Set(TEXT("file_path"), FileProp);
+
+				FJsonDomBuilder::FObject DestProp;
+				DestProp.Set(TEXT("type"), TEXT("string"));
+				DestProp.Set(TEXT("description"), TEXT("Destination UE package folder (default: /Game/Generated)."));
+				Props.Set(TEXT("dest_folder"), DestProp);
+
+				FJsonDomBuilder::FObject NameProp;
+				NameProp.Set(TEXT("type"), TEXT("string"));
+				NameProp.Set(TEXT("description"), TEXT("Optional UE asset name (defaults to sanitized filename)."));
+				Props.Set(TEXT("asset_name"), NameProp);
+
+				FJsonDomBuilder::FObject ScaleProp;
+				ScaleProp.Set(TEXT("type"), TEXT("number"));
+				ScaleProp.Set(TEXT("description"), TEXT("Optional uniform scale multiplier for GLB meters->cm conversion (default: 1.0)."));
+				Props.Set(TEXT("import_scale"), ScaleProp);
+
+				FJsonDomBuilder::FObject CollProp;
+				CollProp.Set(TEXT("type"), TEXT("boolean"));
+				CollProp.Set(TEXT("description"), TEXT("Build per-poly collision on imported StaticMesh (default: true)."));
+				Props.Set(TEXT("collision"), CollProp);
+
+				FJsonDomBuilder::FObject SpawnProp;
+				SpawnProp.Set(TEXT("type"), TEXT("string"));
+				SpawnProp.Set(TEXT("description"), TEXT("Optional actor label to immediately spawn/update the imported StaticMesh in the active level."));
+				Props.Set(TEXT("spawn_label"), SpawnProp);
+
+				FJsonDomBuilder::FObject SkyProp;
+				SkyProp.Set(TEXT("type"), TEXT("boolean"));
+				SkyProp.Set(TEXT("description"), TEXT("If true and importing an image, applies it as an unlit 360-deg skybox sphere in the active world."));
+				Props.Set(TEXT("apply_as_skybox"), SkyProp);
+
+				FJsonDomBuilder::FObject Schema;
+				Schema.Set(TEXT("type"), TEXT("object"));
+				Schema.Set(TEXT("properties"), Props);
+				return Schema.AsJsonObject().ToSharedPtr();
+			}
+
+			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
+			{
+				if (!Params.IsValid())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Expected JSON parameters."));
+				}
+
+				FString FilePath;
+				if (!Params->TryGetStringField(TEXT("file_path"), FilePath) || FilePath.IsEmpty())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Missing required 'file_path' parameter."));
+				}
+
+				FString DestFolder = TEXT("/Game/Generated");
+				Params->TryGetStringField(TEXT("dest_folder"), DestFolder);
+				FString AssetName;
+				Params->TryGetStringField(TEXT("asset_name"), AssetName);
+				double ImportScale = 1.0;
+				Params->TryGetNumberField(TEXT("import_scale"), ImportScale);
+				bool bCollision = true;
+				Params->TryGetBoolField(TEXT("collision"), bCollision);
+
+				const FImportedAssetResult Imp = ImportExternalAsset(
+					FilePath,
+					DestFolder,
+					AssetName,
+					static_cast<float>(ImportScale),
+					bCollision);
+
+				if (!Imp.bSuccess)
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(Imp.Error);
+				}
+
+				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+				Out->SetBoolField(TEXT("imported"), true);
+				Out->SetStringField(TEXT("asset_path"), Imp.AssetPath);
+				Out->SetStringField(TEXT("asset_type"), Imp.AssetType);
+				if (!Imp.TextureAssetPath.IsEmpty())
+				{
+					Out->SetStringField(TEXT("texture_asset_path"), Imp.TextureAssetPath);
+				}
+				if (Imp.VertexCount > 0)
+				{
+					Out->SetNumberField(TEXT("vertices"), Imp.VertexCount);
+					Out->SetNumberField(TEXT("triangles"), Imp.TriangleCount);
+				}
+
+				UWorld* World = GetActiveEditorWorld();
+
+				// Optional immediate spawn for StaticMesh imports
+				FString SpawnLabel;
+				if (World && Imp.AssetType == TEXT("StaticMesh") && Params->TryGetStringField(TEXT("spawn_label"), SpawnLabel) && !SpawnLabel.IsEmpty())
+				{
+					if (UStaticMesh* Mesh = LoadObject<UStaticMesh>(nullptr, *Imp.AssetPath))
+					{
+						FVector Loc = FVector::ZeroVector;
+						FRotator Rot = FRotator::ZeroRotator;
+						FVector Scl = FVector::OneVector;
+						ReadVector3(Params, TEXT("location"), Loc);
+						ReadRotator(Params, TEXT("rotation"), Rot);
+						ReadVector3(Params, TEXT("scale"), Scl);
+
+						AStaticMeshActor* Actor = Cast<AStaticMeshActor>(FindActorByLabel(World, SpawnLabel));
+						if (!Actor)
+						{
+							FActorSpawnParameters SpawnParams;
+							SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+							Actor = World->SpawnActor<AStaticMeshActor>(Loc, Rot, SpawnParams);
+						}
+						if (Actor)
+						{
+							Actor->SetActorLocationAndRotation(Loc, Rot);
+							Actor->SetActorScale3D(Scl);
+							Actor->SetActorLabel(SpawnLabel);
+							UStaticMeshComponent* Comp = Actor->GetStaticMeshComponent();
+							Comp->SetMobility(EComponentMobility::Movable);
+							Comp->SetStaticMesh(Mesh);
+							Comp->SetCollisionProfileName(bCollision
+								? UCollisionProfile::BlockAll_ProfileName
+								: UCollisionProfile::NoCollision_ProfileName);
+							ApplyActorTags(Actor, Params);
+							Out->SetStringField(TEXT("spawned_actor"), SpawnLabel);
+						}
+					}
+				}
+
+				// Optional skybox application for Texture2D imports
+				bool bApplySkybox = false;
+				if (World && Imp.AssetType == TEXT("Texture2D") && Params->TryGetBoolField(TEXT("apply_as_skybox"), bApplySkybox) && bApplySkybox)
+				{
+					if (UTexture2D* SkyTex = LoadObject<UTexture2D>(nullptr, *Imp.AssetPath))
+					{
+						double Exposure = 1.0;
+						Params->TryGetNumberField(TEXT("exposure"), Exposure);
+						FString SkyLabel = TEXT("HeadlessGeneratedSkybox");
+						Params->TryGetStringField(TEXT("spawn_label"), SkyLabel);
+						if (SpawnOrUpdateSkyboxSphere(World, SkyTex, static_cast<float>(Exposure), SkyLabel))
+						{
+							Out->SetStringField(TEXT("skybox_actor"), SkyLabel);
+						}
+					}
+				}
+
+				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
+			}
+		};
+
+		// ---------------------------------------------------------------------
+		// 5. headless_upsert_actor (Incremental Agentic Editing by Label)
+		// ---------------------------------------------------------------------
+		struct FHeadlessUpsertActorTool final : IModelContextProtocolTool
+		{
+			virtual FString GetName() const override { return TEXT("headless_upsert_actor"); }
+
+			virtual FString GetDescription() const override
+			{
+				return TEXT("Surgically adds or updates a single actor by label in the active world (transform, mesh/procedural/GLB source_file, PBR/emissive/texture material, collision, tags) without resetting the level.");
+			}
+
+			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
+			{
+				FJsonDomBuilder::FObject Props;
+
+				FJsonDomBuilder::FObject LabelProp;
+				LabelProp.Set(TEXT("type"), TEXT("string"));
+				LabelProp.Set(TEXT("description"), TEXT("Unique actor label to update if present, or spawn if new."));
+				Props.Set(TEXT("label"), LabelProp);
+
+				FJsonDomBuilder::FObject MeshProp;
+				MeshProp.Set(TEXT("type"), TEXT("string"));
+				MeshProp.Set(TEXT("description"), TEXT("Optional mesh name (Cube, Sphere, PortalRing, /Game/... asset path)."));
+				Props.Set(TEXT("shape_or_mesh"), MeshProp);
+
+				FJsonDomBuilder::FObject SrcProp;
+				SrcProp.Set(TEXT("type"), TEXT("string"));
+				SrcProp.Set(TEXT("description"), TEXT("Optional local .glb file path to auto-import and assign."));
+				Props.Set(TEXT("source_file"), SrcProp);
+
+				FJsonDomBuilder::FObject Schema;
+				Schema.Set(TEXT("type"), TEXT("object"));
+				Schema.Set(TEXT("properties"), Props);
+				return Schema.AsJsonObject().ToSharedPtr();
+			}
+
+			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
+			{
+				UWorld* World = GetActiveEditorWorld();
+				if (!World || !Params.IsValid())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Active world or JSON params unavailable."));
+				}
+
+				FString Label;
+				if (!Params->TryGetStringField(TEXT("label"), Label) || Label.IsEmpty())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Missing required 'label' field."));
+				}
+
+				AActor* Existing = FindActorByLabel(World, Label);
+				AStaticMeshActor* MeshActor = Cast<AStaticMeshActor>(Existing);
+				bool bCreated = false;
+
+				if (!Existing)
+				{
+					FVector Loc = FVector::ZeroVector;
+					FRotator Rot = FRotator::ZeroRotator;
+					ReadVector3(Params, TEXT("location"), Loc);
+					ReadRotator(Params, TEXT("rotation"), Rot);
+
+					FActorSpawnParameters SpawnParams;
+					SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+					MeshActor = World->SpawnActor<AStaticMeshActor>(Loc, Rot, SpawnParams);
+					if (!MeshActor)
+					{
+						return UE::ModelContextProtocol::MakeErrorResult(TEXT("Failed to spawn StaticMeshActor."));
+					}
+					MeshActor->SetActorLabel(Label);
+					Existing = MeshActor;
+					bCreated = true;
+				}
+				else
+				{
+					FVector Loc = Existing->GetActorLocation();
+					FRotator Rot = Existing->GetActorRotation();
+					const bool bMove = ReadVector3(Params, TEXT("location"), Loc);
+					const bool bRot = ReadRotator(Params, TEXT("rotation"), Rot);
+					if (bMove || bRot)
+					{
+						Existing->SetActorLocationAndRotation(Loc, Rot);
+					}
+				}
+
+				FVector Scale;
+				if (ReadVector3(Params, TEXT("scale"), Scale))
+				{
+					Existing->SetActorScale3D(Scale);
+				}
+
+				ApplyActorTags(Existing, Params);
+
+				FString MeshWarn;
+				if (MeshActor)
+				{
+					UStaticMeshComponent* Comp = MeshActor->GetStaticMeshComponent();
+					Comp->SetMobility(EComponentMobility::Movable);
+
+					if (bCreated || Params->HasField(TEXT("shape_or_mesh")) || Params->HasField(TEXT("source_file")))
+					{
+						if (UStaticMesh* Mesh = ResolveMeshFromSpec(Params, /*bRebuildAssets=*/false, MeshWarn))
+						{
+							Comp->SetStaticMesh(Mesh);
+						}
+					}
+
+					bool bCollision = true;
+					if (Params->TryGetBoolField(TEXT("collision"), bCollision))
+					{
+						Comp->SetCollisionProfileName(bCollision
+							? UCollisionProfile::BlockAll_ProfileName
+							: UCollisionProfile::NoCollision_ProfileName);
+					}
+					else if (bCreated)
+					{
+						Comp->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+					}
+
+					ApplySurfaceMaterial(MeshActor, Comp, Params);
+				}
+
+				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+				Out->SetStringField(TEXT("action"), bCreated ? TEXT("created") : TEXT("updated"));
+				Out->SetStringField(TEXT("label"), Label);
+				Out->SetArrayField(TEXT("location"), MakeVectorJson(Existing->GetActorLocation()));
+				if (!MeshWarn.IsEmpty())
+				{
+					Out->SetStringField(TEXT("warning"), MeshWarn);
+				}
+				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
+			}
+		};
+
+		// ---------------------------------------------------------------------
+		// 6. headless_delete_actor
+		// ---------------------------------------------------------------------
+		struct FHeadlessDeleteActorTool final : IModelContextProtocolTool
+		{
+			virtual FString GetName() const override { return TEXT("headless_delete_actor"); }
+
+			virtual FString GetDescription() const override
+			{
+				return TEXT("Deletes an actor by its label in the active world.");
+			}
+
+			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
+			{
+				FJsonDomBuilder::FObject Props;
+				FJsonDomBuilder::FObject LabelProp;
+				LabelProp.Set(TEXT("type"), TEXT("string"));
+				LabelProp.Set(TEXT("description"), TEXT("Actor label to delete."));
+				Props.Set(TEXT("label"), LabelProp);
+
+				FJsonDomBuilder::FObject Schema;
+				Schema.Set(TEXT("type"), TEXT("object"));
+				Schema.Set(TEXT("properties"), Props);
+				return Schema.AsJsonObject().ToSharedPtr();
+			}
+
+			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
+			{
+				UWorld* World = GetActiveEditorWorld();
+				FString Label;
+				if (!World || !Params.IsValid() || !Params->TryGetStringField(TEXT("label"), Label) || Label.IsEmpty())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Missing required 'label' field."));
+				}
+
+				AActor* Target = FindActorByLabel(World, Label);
+				if (!Target)
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(FString::Printf(TEXT("Actor not found: %s"), *Label));
+				}
+
+				const bool bDestroyed = World->EditorDestroyActor(Target, /*bShouldModifyLevel=*/true);
+				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+				Out->SetBoolField(TEXT("deleted"), bDestroyed);
+				Out->SetStringField(TEXT("label"), Label);
+				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
+			}
+		};
+
+		// ---------------------------------------------------------------------
+		// 7. headless_set_game_mode
+		// ---------------------------------------------------------------------
+		struct FHeadlessSetGameModeTool final : IModelContextProtocolTool
+		{
+			virtual FString GetName() const override { return TEXT("headless_set_game_mode"); }
+
+			virtual FString GetDescription() const override
+			{
+				return TEXT("Sets the active level's WorldSettings DefaultGameMode override (e.g. /Script/HeadlessDemo.HeadlessTopDownGameMode).");
+			}
+
+			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
+			{
+				FJsonDomBuilder::FObject Props;
+				FJsonDomBuilder::FObject GmProp;
+				GmProp.Set(TEXT("type"), TEXT("string"));
+				GmProp.Set(TEXT("description"), TEXT("Full UE class path of the GameModeBase subclass."));
+				Props.Set(TEXT("game_mode"), GmProp);
+
+				FJsonDomBuilder::FObject Schema;
+				Schema.Set(TEXT("type"), TEXT("object"));
+				Schema.Set(TEXT("properties"), Props);
+				return Schema.AsJsonObject().ToSharedPtr();
+			}
+
+			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
+			{
+				UWorld* World = GetActiveEditorWorld();
+				FString GmPath;
+				if (!World || !Params.IsValid() || !Params->TryGetStringField(TEXT("game_mode"), GmPath) || GmPath.IsEmpty())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Missing required 'game_mode' field."));
+				}
+
+				FString Err;
+				if (!ApplyGameModeOverride(World, GmPath, Err))
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(Err);
+				}
+
+				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+				Out->SetBoolField(TEXT("updated"), true);
+				Out->SetStringField(TEXT("game_mode"), GmPath);
+				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
+			}
+		};
+
+		// ---------------------------------------------------------------------
+		// 8. headless_save_map
+		// ---------------------------------------------------------------------
+		struct FHeadlessSaveMapTool final : IModelContextProtocolTool
+		{
+			virtual FString GetName() const override { return TEXT("headless_save_map"); }
+
+			virtual FString GetDescription() const override
+			{
+				return TEXT("Saves the active editor level to the specified UE package path (e.g. /Game/Maps/NeonArena).");
+			}
+
+			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
+			{
+				FJsonDomBuilder::FObject Props;
+				FJsonDomBuilder::FObject PathProp;
+				PathProp.Set(TEXT("type"), TEXT("string"));
+				PathProp.Set(TEXT("description"), TEXT("Target map package path (e.g. /Game/Maps/NeonArena)."));
+				Props.Set(TEXT("map_path"), PathProp);
+
+				FJsonDomBuilder::FObject Schema;
+				Schema.Set(TEXT("type"), TEXT("object"));
+				Schema.Set(TEXT("properties"), Props);
+				return Schema.AsJsonObject().ToSharedPtr();
+			}
+
+			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
+			{
+				UWorld* World = GetActiveEditorWorld();
+				FString MapPath;
+				if (!World || !Params.IsValid() || !Params->TryGetStringField(TEXT("map_path"), MapPath) || MapPath.IsEmpty())
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(TEXT("Missing required 'map_path' field."));
+				}
+
+				FString Filename;
+				if (!FPackageName::TryConvertLongPackageNameToFilename(MapPath, Filename, FPackageName::GetMapPackageExtension()))
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(FString::Printf(TEXT("Invalid map_path: %s"), *MapPath));
+				}
+
+				const bool bSaved = FEditorFileUtils::SaveLevel(World->PersistentLevel, Filename);
+				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+				Out->SetBoolField(TEXT("saved"), bSaved);
+				Out->SetStringField(TEXT("map_path"), MapPath);
+				Out->SetStringField(TEXT("saved_path"), Filename);
+				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));
+			}
+		};
+
+		// ---------------------------------------------------------------------
+		// 9. headless_shutdown
 		// ---------------------------------------------------------------------
 		struct FHeadlessShutdownTool final : IModelContextProtocolTool
 		{
@@ -697,7 +1362,7 @@ namespace UE::UnrealHeadlessMCP
 
 			virtual FString GetDescription() const override
 			{
-				return TEXT("Gracefully stops the Unreal-Headless-MCP daemon process.");
+				return TEXT("Gracefully stops the ue5-headless-mcp daemon process.");
 			}
 
 			virtual FModelContextProtocolToolResult Run(const TSharedPtr<FJsonObject>& Params) override
@@ -714,6 +1379,11 @@ namespace UE::UnrealHeadlessMCP
 			MakeShared<FHeadlessStatusTool>(),
 			MakeShared<FHeadlessInspectSceneTool>(),
 			MakeShared<FHeadlessApplySceneTool>(),
+			MakeShared<FHeadlessImportAssetTool>(),
+			MakeShared<FHeadlessUpsertActorTool>(),
+			MakeShared<FHeadlessDeleteActorTool>(),
+			MakeShared<FHeadlessSetGameModeTool>(),
+			MakeShared<FHeadlessSaveMapTool>(),
 			MakeShared<FHeadlessShutdownTool>()
 		};
 	}

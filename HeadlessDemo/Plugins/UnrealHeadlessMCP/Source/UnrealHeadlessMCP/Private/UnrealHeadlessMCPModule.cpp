@@ -87,7 +87,7 @@ void FUnrealHeadlessMCPModule::UnregisterTools()
 void FUnrealHeadlessMCPModule::HandleGatherInstructions(TArray<FString>& OutInstructions)
 {
 	OutInstructions.Add(FString::Printf(
-		TEXT("%s\nHeadless MCP tools available: headless_status (runtime/RHI/RAM/fork info), headless_inspect_scene (export active world actors & lights as diffable JSON), headless_apply_scene (declarative JSON scene builder with primitives/meshes/lights/save), and headless_shutdown (gracefully exit daemon)."),
+		TEXT("%s\nHeadless MCP tools available: headless_status (runtime/RHI/RAM info), headless_inspect_scene (export active world as diffable JSON), headless_apply_scene (declarative JSON scene builder), headless_import_asset (headless .glb/.png/.jpg importer for fal.ai/external generative assets), headless_upsert_actor (incremental add/update by label), headless_delete_actor (delete by label), headless_set_game_mode (set WorldSettings DefaultGameMode), headless_save_map (save active .umap), and headless_shutdown (gracefully exit daemon)."),
 		ForkDisclosureText));
 }
 
