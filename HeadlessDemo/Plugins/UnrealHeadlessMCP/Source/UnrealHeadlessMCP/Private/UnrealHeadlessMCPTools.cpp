@@ -19,6 +19,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Editor.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/DirectionalLight.h"
 #include "Engine/ExponentialHeightFog.h"
 #include "Engine/PointLight.h"
@@ -298,6 +299,13 @@ namespace UE::UnrealHeadlessMCP
 					GEditor->NewMap(/*bIsPartitionedWorld=*/false);
 				}
 
+				bool bRebuildAssets = false;
+				Params->TryGetBoolField(TEXT("rebuild_assets"), bRebuildAssets);
+				if (bRebuildAssets)
+				{
+					GetOrCreateHeadlessPBRMaterial(/*bForceRebuild=*/true);
+				}
+
 				UWorld* World = GetActiveEditorWorld();
 				if (!World)
 				{
@@ -322,7 +330,7 @@ namespace UE::UnrealHeadlessMCP
 						FString ShapeOrMesh = TEXT("Cube");
 						Spec->TryGetStringField(TEXT("shape_or_mesh"), ShapeOrMesh);
 
-						UStaticMesh* StaticMesh = GetOrCreateProceduralMesh(ShapeOrMesh);
+						UStaticMesh* StaticMesh = GetOrCreateProceduralMesh(ShapeOrMesh, bRebuildAssets);
 						if (!StaticMesh)
 						{
 							const FString MeshPath = ResolvePrimitiveMeshPath(ShapeOrMesh);
@@ -351,17 +359,25 @@ namespace UE::UnrealHeadlessMCP
 							MeshComp->SetStaticMesh(StaticMesh);
 							MeshActor->SetActorScale3D(Scale);
 
+							bool bEnableCollision = true;
+							Spec->TryGetBoolField(TEXT("collision"), bEnableCollision);
+							MeshComp->SetCollisionProfileName(bEnableCollision
+								? UCollisionProfile::BlockAll_ProfileName
+								: UCollisionProfile::NoCollision_ProfileName);
+
 							// Apply persistent PBR + HDR Emissive material instance when any surface prop is provided
 							FVector ColorVec = FVector::ZeroVector;
 							FVector EmissiveVec = FVector::ZeroVector;
 							double MetallicVal = 0.0;
 							double RoughnessVal = 0.65;
+							double NoiseStrengthVal = 0.35;
 							const bool bHasColor = ReadVector3(Spec, TEXT("color"), ColorVec);
 							const bool bHasEmissive = ReadVector3(Spec, TEXT("emissive"), EmissiveVec);
 							const bool bHasMetallic = Spec->TryGetNumberField(TEXT("metallic"), MetallicVal);
 							const bool bHasRoughness = Spec->TryGetNumberField(TEXT("roughness"), RoughnessVal);
+							const bool bHasNoiseStrength = Spec->TryGetNumberField(TEXT("noise_strength"), NoiseStrengthVal);
 
-							if (bHasColor || bHasEmissive || bHasMetallic || bHasRoughness)
+							if (bHasColor || bHasEmissive || bHasMetallic || bHasRoughness || bHasNoiseStrength)
 							{
 								if (UMaterial* MasterMat = GetOrCreateHeadlessPBRMaterial())
 								{
@@ -386,6 +402,10 @@ namespace UE::UnrealHeadlessMCP
 									if (bHasRoughness)
 									{
 										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("Roughness")), static_cast<float>(RoughnessVal));
+									}
+									if (bHasNoiseStrength)
+									{
+										MIC->SetScalarParameterValueEditorOnly(FMaterialParameterInfo(TEXT("NoiseStrength")), static_cast<float>(NoiseStrengthVal));
 									}
 									MIC->PostEditChange();
 									MeshComp->SetMaterial(0, MIC);

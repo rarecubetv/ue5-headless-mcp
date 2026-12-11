@@ -7,19 +7,24 @@ class UStaticMesh;
 
 namespace UE::UnrealHeadlessMCP
 {
-	/** Creates (or loads) a persistent PBR + HDR Emissive master material at /Game/Materials/M_HeadlessPBR. */
-	UMaterial* GetOrCreateHeadlessPBRMaterial();
+	/**
+	 * Creates (or loads) a persistent PBR + HDR Emissive + world-space procedural
+	 * surface-breakup master material at /Game/Materials/M_HeadlessPBR.
+	 */
+	UMaterial* GetOrCreateHeadlessPBRMaterial(bool bForceRebuild = false);
 
 	/**
-	 * Builds (or loads) a procedural UStaticMesh saved under /Game/Meshes/ for high-end architectural/canyon scenes.
+	 * Builds (or loads) a watertight, outward-wound procedural UStaticMesh saved
+	 * under /Game/Meshes/ with real per-poly collision and Lumen Distance Fields.
 	 * Supported names:
-	 *   "Octahedron"       - Sharp 8-face metallic monolith
-	 *   "PortalRing"       - 96-segment beveled monumental circular ring
-	 *   "GlowRing"         - 96-segment luminous halo arc along the portal rim
-	 *   "SteppedPedestal"  - 72-segment 3-tier circular stone dais
-	 *   "CanyonTerrain"    - 80x80 procedural canyon basin with towering side walls & open horizon valley
-	 *   "BasaltCliff:<N>"  - Seeded jagged stratified volcanic cliff formation
-	 *   "Boulder:<N>"      - Seeded faceted volcanic boulder
+	 *   "Octahedron"       - Faceted brushed-obsidian monolith crystal
+	 *   "PortalRing"       - 96-segment 360-deg chamfered monumental ring
+	 *   "GlowRing"         - 96-segment 360-deg luminous outer halo tube
+	 *   "PedestalGlowRing" - 96-segment horizontal cyan rim ring around the dais
+	 *   "SteppedPedestal"  - 96-segment 3-tier stone dais + ring cradle buttresses
+	 *   "CanyonTerrain"    - 112x112 smooth procedural volcanic canyon basin
+	 *   "BasaltCliff:<N>"  - Seeded watertight stratified volcanic cliff formation
+	 *   "Boulder:<N>"      - Seeded watertight sculpted volcanic boulder
 	 */
-	UStaticMesh* GetOrCreateProceduralMesh(const FString& SpecName);
+	UStaticMesh* GetOrCreateProceduralMesh(const FString& SpecName, bool bForceRebuild = false);
 }

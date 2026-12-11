@@ -5,8 +5,9 @@
 #include "HeadlessDemoGameMode.generated.h"
 
 /**
- * Lightweight playable GameMode for exploring AI-generated scenes immediately
- * with WASD + Q/E + mouse-look (ADefaultPawn).
+ * Playable First-Person GameMode for exploring AI-generated scenes immediately
+ * with real collision, gravity, stair climbing, jump, sprint, Walk/Fly toggle,
+ * and a live shader-compilation progress HUD.
  */
 UCLASS()
 class HEADLESSDEMO_API AHeadlessDemoGameMode : public AGameModeBase

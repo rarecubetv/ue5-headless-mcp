@@ -34,6 +34,17 @@ function Find-EditorBin([bool]$PreferCmd) {
     throw "No compiled HeadlessAIEditor binary found. Run .\scripts\setup-win-slim.ps1 and .\scripts\build-win-slim.ps1 first."
 }
 
+function Show-ShaderBanner([string]$MapName) {
+    Write-Host "================================================================="
+    Write-Host " ue5-headless-mcp :: Launching Playable 3D Viewport"
+    Write-Host " Map      : $MapName"
+    Write-Host " Controls : WASD Move | Shift Sprint | Space Jump | F Walk/Fly"
+    Write-Host "            Tab Release/Lock Mouse | H Hide/Show HUD"
+    Write-Host " Shaders  : First visual launch compiles GPU shaders into local"
+    Write-Host "            DDC; an in-window HUD shows live shader progress."
+    Write-Host "================================================================="
+}
+
 switch ($Command) {
     "start" {
         $bin = Find-EditorBin $true
@@ -45,10 +56,12 @@ switch ($Command) {
     }
     "play" {
         $bin = Find-EditorBin $false
-        & $bin $ProjectFile $Map -game -windowed -ResX=1280 -ResY=720
+        Show-ShaderBanner $Map
+        & $bin $ProjectFile $Map -game -windowed -ResX=1440 -ResY=900 -ExecCmds="DisableAllScreenMessages"
     }
     "editor" {
         $bin = Find-EditorBin $false
+        Show-ShaderBanner $Map
         & $bin $ProjectFile $Map
     }
 }

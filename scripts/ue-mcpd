@@ -49,6 +49,31 @@ find_gui_bin() {
   return 1
 }
 
+print_shader_banner() {
+  local map_name="$1"
+  local ddc_dir="${UE_LocalDataCachePath:-$UE_DIR/Engine/DerivedDataCache}"
+  local ddc_mb="0"
+  if [ -d "$ddc_dir" ]; then
+    ddc_mb="$(du -sm "$ddc_dir" 2>/dev/null | awk '{print $1}' || echo 0)"
+  fi
+
+  echo "================================================================="
+  echo " ue5-headless-mcp :: Launching Metal 3D Viewport"
+  echo " Map      : $map_name"
+  echo " Controls : WASD Move | Shift Sprint | Space Jump | F Walk/Fly"
+  echo "            Tab Release/Lock Mouse | H Hide/Show HUD"
+  if [ "${ddc_mb:-0}" -lt 50 ]; then
+    echo " Shaders  : COLD DDC (${ddc_mb} MB) — first visual launch compiles"
+    echo "            Metal shaders (~1-2 min). The window may appear dark"
+    echo "            with a shader-progress HUD until compilation finishes."
+    echo "            Subsequent launches reuse the cache and open in ~5s."
+  else
+    echo " Shaders  : WARM DDC (${ddc_mb} MB) — cached shaders ready."
+    echo "            Any newly modified material shows a live progress HUD."
+  fi
+  echo "================================================================="
+}
+
 CMD="${1:-start}"
 shift || true
 
@@ -89,7 +114,7 @@ case "$CMD" in
       echo "ERROR: No compiled HeadlessAIEditor.app binary found."
       exit 1
     }
-    echo "Launching playable 3D Metal window for $MAP (WASD + Q/E + mouse-look)..."
+    print_shader_banner "$MAP"
     exec "$BIN" "$PROJECT_FILE" "$MAP" \
       -game -windowed -ResX=1440 -ResY=900 -ExecCmds="DisableAllScreenMessages" "$@"
     ;;
@@ -100,7 +125,7 @@ case "$CMD" in
       echo "ERROR: No compiled HeadlessAIEditor.app binary found."
       exit 1
     }
-    echo "Launching slim HeadlessAIEditor GUI for $MAP..."
+    print_shader_banner "$MAP"
     exec "$BIN" "$PROJECT_FILE" "$MAP" "$@"
     ;;
   *)

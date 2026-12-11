@@ -1,27 +1,28 @@
 {
   "clear_existing": true,
+  "rebuild_assets": true,
   "sky_atmosphere": true,
   "player_start": {
-    "location": [-1180, 0, 290],
-    "rotation": [4, 0, 0]
+    "location": [-980, 0, 115],
+    "rotation": [6, 0, 0]
   },
   "sky_light": {
-    "intensity": 0.9,
+    "intensity": 0.78,
     "realtime_capture": true,
-    "color": [0.78, 0.84, 0.96]
+    "color": [0.68, 0.56, 0.88]
   },
   "fog": {
-    "density": 0.032,
-    "height_falloff": 0.35,
-    "color": [0.52, 0.56, 0.64],
-    "volumetric": true
+    "density": 0.0085,
+    "height_falloff": 0.24,
+    "color": [0.46, 0.24, 0.38],
+    "volumetric": false
   },
   "post_process": {
     "bloom_intensity": 1.15,
-    "saturation": 0.08,
-    "contrast": 1.18,
-    "vignette": 0.42,
-    "exposure_bias": 0.35
+    "saturation": 1.08,
+    "contrast": 1.12,
+    "vignette": 0.35,
+    "exposure_bias": 0.20
   },
   "actors": [
     {
@@ -30,9 +31,10 @@
       "location": [0, 0, 0],
       "rotation": [0, 0, 0],
       "scale": [1, 1, 1],
-      "color": [0.06, 0.062, 0.068],
-      "metallic": 0.05,
-      "roughness": 0.88
+      "color": [0.048, 0.044, 0.058],
+      "metallic": 0.04,
+      "roughness": 0.86,
+      "noise_strength": 0.48
     },
     {
       "label": "SteppedStonePedestal",
@@ -40,154 +42,184 @@
       "location": [0, 0, 0],
       "rotation": [0, 0, 0],
       "scale": [1, 1, 1],
-      "color": [0.10, 0.105, 0.115],
-      "metallic": 0.18,
-      "roughness": 0.14
+      "color": [0.062, 0.070, 0.088],
+      "metallic": 0.24,
+      "roughness": 0.18,
+      "noise_strength": 0.26
+    },
+    {
+      "label": "PedestalRimGlow",
+      "shape_or_mesh": "PedestalGlowRing",
+      "location": [0, 0, 77],
+      "rotation": [0, 0, 0],
+      "scale": [1, 1, 1],
+      "color": [0.35, 0.82, 1.0],
+      "emissive": [4.5, 24.0, 82.0],
+      "metallic": 0.0,
+      "roughness": 0.05,
+      "noise_strength": 0.0,
+      "collision": false
     },
     {
       "label": "MonumentPortalRing",
       "shape_or_mesh": "PortalRing",
-      "location": [0, 0, 392],
+      "location": [0, 0, 396],
       "rotation": [0, 0, 0],
       "scale": [1, 1, 1],
-      "color": [0.09, 0.095, 0.105],
-      "metallic": 0.88,
-      "roughness": 0.24
+      "color": [0.052, 0.060, 0.076],
+      "metallic": 0.90,
+      "roughness": 0.22,
+      "noise_strength": 0.22
     },
     {
       "label": "PortalLightArc",
       "shape_or_mesh": "GlowRing",
-      "location": [0, 0, 392],
+      "location": [0, 0, 396],
       "rotation": [0, 0, 0],
       "scale": [1, 1, 1],
-      "color": [1.0, 1.0, 1.0],
-      "emissive": [42.0, 46.0, 56.0],
+      "color": [0.45, 0.88, 1.0],
+      "emissive": [6.0, 42.0, 135.0],
       "metallic": 0.0,
-      "roughness": 0.05
+      "roughness": 0.04,
+      "noise_strength": 0.0,
+      "collision": false
     },
     {
       "label": "FloatingMonolith",
       "shape_or_mesh": "Octahedron",
-      "location": [0, 0, 415],
-      "rotation": [0, 22, 0],
-      "scale": [1.08, 1.08, 1.08],
-      "color": [0.045, 0.048, 0.055],
-      "metallic": 0.92,
-      "roughness": 0.19
+      "location": [0, 0, 412],
+      "rotation": [0, 26, 0],
+      "scale": [1.05, 1.05, 1.05],
+      "color": [0.036, 0.042, 0.056],
+      "metallic": 0.94,
+      "roughness": 0.16,
+      "noise_strength": 0.18
     },
     {
       "label": "CliffLeftFront",
       "shape_or_mesh": "BasaltCliff:11",
-      "location": [-480, -1080, -30],
+      "location": [-460, -1060, -35],
       "rotation": [0, 18, 0],
       "scale": [1.65, 1.35, 1.65],
-      "color": [0.045, 0.046, 0.05],
-      "metallic": 0.0,
-      "roughness": 0.92
+      "color": [0.046, 0.040, 0.056],
+      "metallic": 0.02,
+      "roughness": 0.90,
+      "noise_strength": 0.45
     },
     {
       "label": "CliffRightFront",
       "shape_or_mesh": "BasaltCliff:23",
-      "location": [-420, 1120, -30],
+      "location": [-400, 1100, -35],
       "rotation": [0, -25, 0],
       "scale": [1.7, 1.4, 1.55],
-      "color": [0.045, 0.046, 0.05],
-      "metallic": 0.0,
-      "roughness": 0.92
+      "color": [0.046, 0.040, 0.056],
+      "metallic": 0.02,
+      "roughness": 0.90,
+      "noise_strength": 0.45
     },
     {
       "label": "CliffLeftMid",
       "shape_or_mesh": "BasaltCliff:37",
-      "location": [680, -1380, -40],
+      "location": [680, -1380, -45],
       "rotation": [0, 62, 0],
       "scale": [2.2, 1.7, 1.9],
-      "color": [0.05, 0.052, 0.058],
-      "metallic": 0.0,
-      "roughness": 0.90
+      "color": [0.054, 0.044, 0.062],
+      "metallic": 0.02,
+      "roughness": 0.88,
+      "noise_strength": 0.45
     },
     {
       "label": "CliffRightMid",
       "shape_or_mesh": "BasaltCliff:41",
-      "location": [760, 1340, -40],
+      "location": [760, 1340, -45],
       "rotation": [0, -48, 0],
       "scale": [2.1, 1.8, 1.85],
-      "color": [0.05, 0.052, 0.058],
-      "metallic": 0.0,
-      "roughness": 0.90
+      "color": [0.054, 0.044, 0.062],
+      "metallic": 0.02,
+      "roughness": 0.88,
+      "noise_strength": 0.45
     },
     {
       "label": "CliffLeftFar",
       "shape_or_mesh": "BasaltCliff:53",
-      "location": [2250, -1650, -50],
+      "location": [2250, -1650, -55],
       "rotation": [0, 105, 0],
       "scale": [2.8, 2.2, 2.2],
-      "color": [0.06, 0.062, 0.07],
+      "color": [0.062, 0.050, 0.072],
       "metallic": 0.0,
-      "roughness": 0.92
+      "roughness": 0.92,
+      "noise_strength": 0.40
     },
     {
       "label": "CliffRightFar",
       "shape_or_mesh": "BasaltCliff:67",
-      "location": [2350, 1680, -50],
+      "location": [2350, 1680, -55],
       "rotation": [0, -80, 0],
       "scale": [2.9, 2.3, 2.1],
-      "color": [0.06, 0.062, 0.07],
+      "color": [0.062, 0.050, 0.072],
       "metallic": 0.0,
-      "roughness": 0.92
+      "roughness": 0.92,
+      "noise_strength": 0.40
     },
     {
       "label": "Boulder1",
       "shape_or_mesh": "Boulder:3",
-      "location": [-540, -420, -10],
+      "location": [-560, -440, -12],
       "rotation": [0, 30, 0],
       "scale": [1.5, 1.2, 1.0],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     },
     {
       "label": "Boulder2",
       "shape_or_mesh": "Boulder:7",
-      "location": [-460, 480, -10],
+      "location": [-480, 490, -12],
       "rotation": [0, 110, 0],
       "scale": [1.7, 1.3, 1.1],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     },
     {
       "label": "Boulder3",
       "shape_or_mesh": "Boulder:13",
-      "location": [-760, -290, -15],
+      "location": [-760, -320, -16],
       "rotation": [0, 75, 0],
       "scale": [1.1, 0.9, 0.8],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     },
     {
       "label": "Boulder4",
       "shape_or_mesh": "Boulder:19",
-      "location": [-680, 340, -15],
+      "location": [-700, 360, -16],
       "rotation": [0, 195, 0],
       "scale": [1.2, 1.1, 0.85],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     },
     {
       "label": "Boulder5",
       "shape_or_mesh": "Boulder:29",
-      "location": [290, -560, -10],
+      "location": [290, -560, -12],
       "rotation": [0, 45, 0],
       "scale": [1.9, 1.4, 1.2],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     },
     {
       "label": "Boulder6",
       "shape_or_mesh": "Boulder:31",
-      "location": [320, 580, -10],
+      "location": [320, 580, -12],
       "rotation": [0, 150, 0],
       "scale": [1.8, 1.5, 1.15],
-      "color": [0.055, 0.056, 0.062],
-      "roughness": 0.88
+      "color": [0.052, 0.048, 0.064],
+      "roughness": 0.86,
+      "noise_strength": 0.45
     }
   ],
   "lights": [
@@ -195,35 +227,43 @@
       "label": "HorizonBacklightSun",
       "type": "Directional",
       "location": [0, 0, 1200],
-      "rotation": [-9, 180, 0],
+      "rotation": [-3.8, 180, 0],
       "intensity": 6.5,
-      "color": [0.85, 0.90, 1.0],
+      "color": [1.0, 0.44, 0.36],
       "atmosphere_sun": true
     },
     {
-      "label": "PortalCoreRim",
+      "label": "PortalCoreBlueGlow",
       "type": "Point",
-      "location": [-120, 0, 420],
-      "intensity": 45000,
-      "color": [0.88, 0.93, 1.0],
-      "attenuation_radius": 1800
+      "location": [-130, 0, 415],
+      "intensity": 34000,
+      "color": [0.16, 0.56, 1.0],
+      "attenuation_radius": 1750
     },
     {
-      "label": "PortalTopGlow",
+      "label": "PortalTopBlueRim",
       "type": "Point",
-      "location": [-60, 0, 710],
-      "intensity": 38000,
-      "color": [0.90, 0.95, 1.0],
-      "attenuation_radius": 1600
+      "location": [-60, 0, 725],
+      "intensity": 28000,
+      "color": [0.22, 0.68, 1.0],
+      "attenuation_radius": 1550
     },
     {
-      "label": "PedestalBounceLight",
+      "label": "PedestalBluePool",
       "type": "Spot",
-      "location": [-180, 0, 680],
-      "rotation": [-68, 0, 0],
-      "intensity": 55000,
-      "color": [0.85, 0.92, 1.0],
-      "attenuation_radius": 1500
+      "location": [-160, 0, 580],
+      "rotation": [-65, 0, 0],
+      "intensity": 44000,
+      "color": [0.14, 0.54, 1.0],
+      "attenuation_radius": 1400
+    },
+    {
+      "label": "TwilightCrimsonRim",
+      "type": "Point",
+      "location": [1250, 0, 560],
+      "intensity": 85000,
+      "color": [1.0, 0.34, 0.42],
+      "attenuation_radius": 2600
     }
   ],
   "save_map": "/Game/Maps/PortalCanyon"

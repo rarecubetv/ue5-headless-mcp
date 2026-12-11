@@ -10,7 +10,8 @@ public class HeadlessDemo : ModuleRules
 		{
 			"Core",
 			"CoreUObject",
-			"Engine"
+			"Engine",
+			"InputCore"
 		});
 	}
 }

@@ -1,7 +1,9 @@
 #include "HeadlessDemoGameMode.h"
-#include "GameFramework/DefaultPawn.h"
+#include "HeadlessDemoHUD.h"
+#include "HeadlessFirstPersonCharacter.h"
 
 AHeadlessDemoGameMode::AHeadlessDemoGameMode()
 {
-	DefaultPawnClass = ADefaultPawn::StaticClass();
+	DefaultPawnClass = AHeadlessFirstPersonCharacter::StaticClass();
+	HUDClass = AHeadlessDemoHUD::StaticClass();
 }
