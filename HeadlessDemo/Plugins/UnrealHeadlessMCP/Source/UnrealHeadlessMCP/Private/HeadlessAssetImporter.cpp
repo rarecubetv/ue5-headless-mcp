@@ -240,11 +240,12 @@ namespace UE::UnrealHeadlessMCP
 			return FVector2f(F[0], F[1]);
 		}
 
-		// Extracts the first embedded baseColorTexture image bytes from a GLB if present
-		bool ExtractFirstEmbeddedTexture(
+		// Extracts an image bufferView by glTF image index
+		bool ExtractImageByIndex(
 			const TSharedPtr<FJsonObject>& Root,
 			const uint8* BinData,
 			int32 BinLen,
+			int32 ImageIdx,
 			TArray<uint8>& OutBytes)
 		{
 			const TArray<TSharedPtr<FJsonValue>>* Images = nullptr;
@@ -253,30 +254,77 @@ namespace UE::UnrealHeadlessMCP
 			{
 				return false;
 			}
-			for (const TSharedPtr<FJsonValue>& ImgVal : *Images)
+			if (!Images->IsValidIndex(ImageIdx))
 			{
-				const TSharedPtr<FJsonObject> ImgObj = ImgVal.IsValid() ? ImgVal->AsObject() : nullptr;
-				if (!ImgObj.IsValid())
+				return false;
+			}
+			const TSharedPtr<FJsonObject> ImgObj = (*Images)[ImageIdx]->AsObject();
+			if (!ImgObj.IsValid())
+			{
+				return false;
+			}
+			int32 BvIdx = -1;
+			if (ImgObj->TryGetNumberField(TEXT("bufferView"), BvIdx) && BufferViews->IsValidIndex(BvIdx))
+			{
+				const TSharedPtr<FJsonObject> BV = (*BufferViews)[BvIdx]->AsObject();
+				int32 Offset = 0;
+				int32 Length = 0;
+				BV->TryGetNumberField(TEXT("byteOffset"), Offset);
+				BV->TryGetNumberField(TEXT("byteLength"), Length);
+				if (Offset >= 0 && Length > 0 && (Offset + Length) <= BinLen)
 				{
-					continue;
-				}
-				int32 BvIdx = -1;
-				if (ImgObj->TryGetNumberField(TEXT("bufferView"), BvIdx) && BufferViews->IsValidIndex(BvIdx))
-				{
-					const TSharedPtr<FJsonObject> BV = (*BufferViews)[BvIdx]->AsObject();
-					int32 Offset = 0;
-					int32 Length = 0;
-					BV->TryGetNumberField(TEXT("byteOffset"), Offset);
-					BV->TryGetNumberField(TEXT("byteLength"), Length);
-					if (Offset >= 0 && Length > 0 && (Offset + Length) <= BinLen)
-					{
-						OutBytes.SetNumUninitialized(Length);
-						FMemory::Memcpy(OutBytes.GetData(), BinData + Offset, Length);
-						return true;
-					}
+					OutBytes.SetNumUninitialized(Length);
+					FMemory::Memcpy(OutBytes.GetData(), BinData + Offset, Length);
+					return true;
 				}
 			}
 			return false;
+		}
+
+		// Resolves glTF 2.0 material -> pbrMetallicRoughness.baseColorTexture -> textures[i].source -> images[s]
+		// (Falls back to images[0] only when a GLB omits material texture bindings.)
+		bool ExtractBaseColorTexture(
+			const TSharedPtr<FJsonObject>& Root,
+			const uint8* BinData,
+			int32 BinLen,
+			TArray<uint8>& OutBytes)
+		{
+			const TArray<TSharedPtr<FJsonValue>>* Materials = nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* Textures = nullptr;
+			if (Root->TryGetArrayField(TEXT("materials"), Materials) && Materials &&
+				Root->TryGetArrayField(TEXT("textures"), Textures) && Textures)
+			{
+				for (const TSharedPtr<FJsonValue>& MatVal : *Materials)
+				{
+					const TSharedPtr<FJsonObject> MatObj = MatVal.IsValid() ? MatVal->AsObject() : nullptr;
+					const TSharedPtr<FJsonObject>* PbrObj = nullptr;
+					if (!MatObj.IsValid() || !MatObj->TryGetObjectField(TEXT("pbrMetallicRoughness"), PbrObj) || !PbrObj || !PbrObj->IsValid())
+					{
+						continue;
+					}
+					const TSharedPtr<FJsonObject>* BaseTexInfo = nullptr;
+					if (!(*PbrObj)->TryGetObjectField(TEXT("baseColorTexture"), BaseTexInfo) || !BaseTexInfo || !BaseTexInfo->IsValid())
+					{
+						continue;
+					}
+					int32 TexIdx = -1;
+					if ((*BaseTexInfo)->TryGetNumberField(TEXT("index"), TexIdx) && Textures->IsValidIndex(TexIdx))
+					{
+						const TSharedPtr<FJsonObject> TexObj = (*Textures)[TexIdx]->AsObject();
+						int32 SrcImgIdx = -1;
+						if (TexObj.IsValid() && TexObj->TryGetNumberField(TEXT("source"), SrcImgIdx))
+						{
+							if (ExtractImageByIndex(Root, BinData, BinLen, SrcImgIdx, OutBytes))
+							{
+								return true;
+							}
+						}
+					}
+				}
+			}
+
+			// Fallback for simple GLBs without explicit material texture references
+			return ExtractImageByIndex(Root, BinData, BinLen, 0, OutBytes);
 		}
 	}
 
@@ -678,7 +726,7 @@ namespace UE::UnrealHeadlessMCP
 		// Extract embedded baseColorTexture if present in GLB
 		UMaterialInterface* AssignedMat = GetOrCreateHeadlessPBRMaterial();
 		TArray<uint8> EmbeddedTexBytes;
-		if (ExtractFirstEmbeddedTexture(Root, BinData, BinLen, EmbeddedTexBytes))
+		if (ExtractBaseColorTexture(Root, BinData, BinLen, EmbeddedTexBytes))
 		{
 			FString TexErr;
 			if (UTexture2D* ImportedTex = ImportTextureFromBytes(EmbeddedTexBytes, SafeFolder / TEXT("Textures"), TEXT("T_") + SafeName, /*bSRGB=*/true, TexErr))
