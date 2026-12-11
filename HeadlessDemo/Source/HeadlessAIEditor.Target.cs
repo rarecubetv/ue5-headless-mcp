@@ -1,5 +1,5 @@
-// Copyright Epic Games, Inc. All Rights Reserved.
-// Independently maintained fork/project target built on Unreal Engine 5.9 under LICENSE.txt.
+// Copyright (c) 2026 ue5-headless-mcp Contributors. Licensed under the MIT License.
+// Custom lean Desktop Editor target for Unreal Engine 5.9 (zero engine source patches).
 
 using UnrealBuildTool;
 using System.Collections.Generic;

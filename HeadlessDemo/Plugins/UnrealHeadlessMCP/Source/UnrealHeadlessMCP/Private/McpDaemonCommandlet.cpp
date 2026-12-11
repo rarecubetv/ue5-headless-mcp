@@ -9,11 +9,10 @@
 #include "FileHelpers.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
 #include "Misc/EngineVersion.h"
 #include "Misc/Parse.h"
 #include "RHI.h"
-
-#include <cstdio>
 
 UMcpDaemonCommandlet::UMcpDaemonCommandlet()
 {
@@ -28,24 +27,35 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 {
 	GIsRunning = true;
 
+	const TCHAR* FullCmdLine = FCommandLine::Get();
+
 	uint32 Port = UE::ModelContextProtocol::GetServerPortNumber();
-	FParse::Value(*Params, TEXT("Port="), Port);
+	if (!FParse::Value(*Params, TEXT("Port="), Port))
+	{
+		FParse::Value(FullCmdLine, TEXT("Port="), Port);
+	}
 
 	FString UrlPath = UE::ModelContextProtocol::GetServerUrlPath();
-	FParse::Value(*Params, TEXT("UrlPath="), UrlPath);
+	if (!FParse::Value(*Params, TEXT("UrlPath="), UrlPath))
+	{
+		FParse::Value(FullCmdLine, TEXT("UrlPath="), UrlPath);
+	}
 	if (UrlPath.IsEmpty())
 	{
 		UrlPath = TEXT("/mcp");
 	}
 
 	float TickHz = 20.0f;
-	FParse::Value(*Params, TEXT("TickHz="), TickHz);
+	if (!FParse::Value(*Params, TEXT("TickHz="), TickHz))
+	{
+		FParse::Value(FullCmdLine, TEXT("TickHz="), TickHz);
+	}
 	TickHz = FMath::Clamp(TickHz, 2.0f, 120.0f);
 	const float TickInterval = 1.0f / TickHz;
 
 	// Load requested map or ensure a clean editable world exists for declarative scene tools.
 	FString MapPath;
-	if (FParse::Value(*Params, TEXT("Map="), MapPath) && !MapPath.IsEmpty())
+	if ((FParse::Value(*Params, TEXT("Map="), MapPath) || FParse::Value(FullCmdLine, TEXT("Map="), MapPath)) && !MapPath.IsEmpty())
 	{
 		UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("Loading map: %s"), *MapPath);
 		FEditorFileUtils::LoadMap(MapPath, /*bLoadAsTemplate=*/false, /*bShowProgress=*/false);
@@ -62,7 +72,14 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 		return 1;
 	}
 
+	// Ensure the server is bound to the exact requested Port (restart if auto-started on a different port).
 	FModelContextProtocolServer* Server = McpModule->GetServer();
+	if (Server && Server->IsRunning() && Server->GetPort() != Port)
+	{
+		UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("Restarting MCP server from port %u -> requested port %u..."), Server->GetPort(), Port);
+		McpModule->StopServer();
+		Server = nullptr;
+	}
 	if (!Server || !Server->IsRunning())
 	{
 		McpModule->StartServer(Port, UrlPath);
@@ -83,10 +100,10 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 	const FString ServerUrl = Server->GetUrl();
 	const int32 ToolCount = McpModule->GetTools().Num();
 
-	// Prominent UE 5.9 EULA Section 7 fork disclosure startup banner for headless/CLI distributions.
+	// Single clean startup banner (LogToConsole=true mirrors UE_LOG to stdout without duplicating).
 	const FString Banner = FString::Printf(
 		TEXT("\n================================================================================\n")
-		TEXT("  Unreal-Headless-MCP Daemon (UE %s)\n")
+		TEXT("  ue5-headless-mcp Daemon (UE %s)\n")
 		TEXT("  NOTICE: %s\n")
 		TEXT("  MCP Endpoint : %s\n")
 		TEXT("  RHI Mode     : %s\n")
@@ -102,8 +119,6 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 		TickHz);
 
 	UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("%s"), *Banner);
-	fprintf(stdout, "%s", TCHAR_TO_UTF8(*Banner));
-	fflush(stdout);
 
 	double LastTickTime = FPlatformTime::Seconds();
 	while (!IsEngineExitRequested())
@@ -122,7 +137,7 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 		}
 	}
 
-	UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("Unreal-Headless-MCP daemon shutting down cleanly..."));
+	UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("ue5-headless-mcp daemon shutting down cleanly..."));
 	McpModule->StopServer();
 	GIsRunning = false;
 	return 0;

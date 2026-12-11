@@ -49,7 +49,7 @@ switch ($Command) {
     "start" {
         $bin = Find-EditorBin $true
         $rhi = if ($Offscreen) { "-RenderOffscreen" } else { "-nullrhi" }
-        & $bin $ProjectFile -run=McpDaemon $rhi -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput -ModelContextProtocolStartServer "-Port=$Port"
+        & $bin $ProjectFile -run=McpDaemon $rhi -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput "-Port=$Port"
     }
     "demo" {
         python (Join-Path $RootDir "demos\mcp_smoke_test.py") --url "http://127.0.0.1:$Port/mcp"

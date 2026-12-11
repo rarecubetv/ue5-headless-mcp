@@ -100,7 +100,6 @@ case "$CMD" in
       -run=McpDaemon \
       "$RHI_FLAG" \
       -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput \
-      -ModelContextProtocolStartServer \
       "-Port=$PORT" \
       ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
     ;;
@@ -128,12 +127,33 @@ case "$CMD" in
     print_shader_banner "$MAP"
     exec "$BIN" "$PROJECT_FILE" "$MAP" "$@"
     ;;
+  package-web)
+    STAGE_DIR="${1:-$ROOT_DIR/HeadlessDemo/Saved/StagedBuilds/Wasm}"
+    shift || true
+    EMSDK_DIR="${WASM_EMSDK_ROOT:-${EMSDK:-}}"
+    if [ -z "$EMSDK_DIR" ]; then
+      echo "ERROR: Emscripten 6.0.10 is required for UE 5.9 Wasm/WebGPU packaging."
+      echo "Install emsdk 6.0.10 and export WASM_EMSDK_ROOT=/path/to/emsdk (see Engine/Platforms/Wasm/Docs/GettingStarted.md)."
+      exit 1
+    fi
+    UE_REAL_DIR="$(cd -P "$UE_DIR" && pwd)"
+    echo "Packaging $PROJECT_FILE for UE 5.9 Web (WebAssembly + WebGPU) -> $STAGE_DIR ..."
+    exec "$UE_REAL_DIR/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
+      -project="$PROJECT_FILE" \
+      -platform=Wasm \
+      -clientconfig=Development \
+      -build -cook -stage -pak -archive \
+      -archivedirectory="$STAGE_DIR" \
+      -unattended -nop4 -NoUBA \
+      "$@"
+    ;;
   *)
     echo "Usage:"
     echo "  $0 start [--offscreen] [--port 8000] [extra UE args...]"
-    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json]"
+    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json] [--shutdown]"
     echo "  $0 play [/Game/Maps/PortalCanyon] [extra UE args...]"
     echo "  $0 editor [/Game/Maps/PortalCanyon] [extra UE args...]"
+    echo "  $0 package-web [output_dir] [extra UAT args...]"
     exit 1
     ;;
 esac

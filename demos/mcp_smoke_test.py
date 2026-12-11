@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency MCP HTTP client smoke test for Unreal-Headless-MCP."""
+"""Zero-dependency Streamable HTTP MCP smoke test for ue5-headless-mcp."""
 
 import argparse
 import json
@@ -58,9 +58,10 @@ class McpClient:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Smoke-test Unreal-Headless-MCP daemon")
-    parser.add_argument("--url", default="http://127.0.0.1:8000/mcp")
-    parser.add_argument("--scene", default=str(Path(__file__).with_name("portal-canyon.json")))
+    parser = argparse.ArgumentParser(description="Smoke-test ue5-headless-mcp daemon")
+    parser.add_argument("--url", default="http://127.0.0.1:8000/mcp", help="MCP endpoint URL")
+    parser.add_argument("--scene", default=str(Path(__file__).with_name("portal-canyon.json")), help="Scene JSON path")
+    parser.add_argument("--shutdown", action="store_true", help="Call headless_shutdown after inspecting the scene")
     args = parser.parse_args()
 
     client = McpClient(args.url)
@@ -71,7 +72,7 @@ def main() -> int:
         {
             "protocolVersion": "2025-06-18",
             "capabilities": {},
-            "clientInfo": {"name": "unreal-headless-smoke-test", "version": "0.1.0"},
+            "clientInfo": {"name": "ue5-headless-mcp-smoke-test", "version": "0.1.0"},
         },
     )
     print("   Initialized:", json.dumps(init.get("result", {}).get("serverInfo", {}), indent=2))
@@ -99,6 +100,11 @@ def main() -> int:
     print(f"   World `{parsed.get('world')}` now has {parsed.get('count')} actors:")
     for a in parsed.get("actors", [])[:12]:
         print(f"    - {a.get('label')} ({a.get('class')}) @ {a.get('location')}")
+
+    if args.shutdown:
+        print("6) Requesting graceful daemon shutdown ...")
+        shut = client.request("tools/call", {"name": "headless_shutdown", "arguments": {}})
+        print("  ", shut.get("result", {}).get("content", [{}])[0].get("text", shut))
 
     return 0
 

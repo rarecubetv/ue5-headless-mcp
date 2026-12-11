@@ -2,46 +2,52 @@
 
 ![ue5-headless-mcp Benchmarks](assets/benchmark-860x720.png)
 
-> **NOTICE (Unreal Engine 5.9 EULA Section 7 Disclosure):**  
-> `ue5-headless-mcp` is an **independently maintained modified fork / build kit for Unreal Engine 5.9**, not affiliated with or endorsed by Epic Games, Inc. Unreal Engine 5.9 and any compiled Engine Products are governed by the Unreal Engine End User License Agreement (`UnrealEngine/LICENSE.txt` / https://www.unrealengine.com/eula).
+> **License & Attribution Notice (Unreal Engine 5.9 EULA):**  
+> `ue5-headless-mcp` is an **independently maintained build kit, custom Editor target, and MCP plugin for Unreal Engine 5.9**, not affiliated with or endorsed by Epic Games, Inc. This repository contains **zero Unreal Engine source files** and requires **zero patches to `Engine/Source`**: setup scripts fetch official `UnrealEngine/UnrealEngine` (`5.9.0-release`) directly on your machine after EULA acceptance. Unreal Engine 5.9 and any compiled binaries or modified forks built from it are governed by the Unreal Engine End User License Agreement (`UnrealEngine/LICENSE.txt` / https://www.unrealengine.com/eula).
 
 ---
 
 ## Why This Exists
 
-Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server and made public forks legally redistributable — but stock Unreal Editor still pulls **93.4 GB** of cross-platform dependencies, builds **~7,000+ C++ actions** across 400+ default-on plugins, and runs a heavy GUI consuming 8–12 GB of RAM.
+Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server (`ModelContextProtocol` + `ToolsetRegistry`), public EULA source redistribution, and experimental WebAssembly/WebGPU (`Wasm`) support. Out of the box, however, building the full desktop Editor still pulls **93.4 GB** of multi-platform binary dependencies, compiles ~400 default-on plugins (6,000+ C++ actions), and runs a heavy GUI viewport that quickly saturates 16 GB laptops.
 
-**`ue5-headless-mcp`** turns UE 5.9 into a lightweight, laptop-friendly, AI-native terminal daemon:
+**`ue5-headless-mcp`** composes cleanly on top of upstream UE `5.9.0-release` with **no engine source forks**:
 
-- **Persistent Headless MCP Daemon (`McpDaemonCommandlet`):** Boots in `-nullrhi` (zero Slate GUI, zero Metal/DirectX viewport spin) or `-RenderOffscreen` (on-demand rendering), prints the EULA §7 disclosure banner, and serves MCP over HTTP/SSE (`http://127.0.0.1:8000/mcp`).
-- **"Unreal as Code" Declarative Scene & Procedural 3D Tools:**
-  - `headless_status` — RHI mode, physical RAM footprint, uptime, active world, and tool count.
-  - `headless_apply_scene` — declaratively build/reset a level from JSON (`actors` with procedural 3D meshes, PBR + HDR emissive materials, movable `lights`, `sky_atmosphere`, `sky_light`, volumetric `fog`, Lumen `post_process`, `player_start`, and `.umap` save).
-  - `headless_inspect_scene` — export the live world back as clean, Git-diffable JSON.
-  - `headless_shutdown` — graceful daemon exit.
+- **Persistent Headless MCP Daemon (`McpDaemonCommandlet`):** Boots in `-nullrhi` (no Slate GUI, no GPU viewport spin, zero first-boot shader compilation) or `-RenderOffscreen` (on-demand offscreen rendering), serving UE 5.9's native Streamable HTTP/SSE MCP endpoint on any chosen port (`http://127.0.0.1:8000/mcp`).
+- **Declarative "Unreal as Code" MCP Tools (`UnrealHeadlessMCP`):**
+  - `headless_status` — RHI mode, physical RSS memory (`FPlatformMemory::GetStats`), uptime, active world, and registered MCP tool count.
+  - `headless_apply_scene` — declaratively build/reset levels from JSON: procedural watertight outward-wound meshes with per-poly collision (`CTF_UseComplexAsSimple`) and Mesh Distance Fields, PBR + HDR emissive + world-space procedural ALU breakup material (`M_HeadlessPBR`), movable lights, `SkyAtmosphere`, `SkyLight`, `ExponentialHeightFog`, Lumen `PostProcessVolume`, `PlayerStart`, and `.umap` save.
+  - `headless_inspect_scene` — export active world actors, transforms, meshes, and lights as clean Git-diffable JSON.
+  - `headless_shutdown` — graceful commandlet exit.
+- **Playable First-Person Rig & Shader-Progress HUD:**
+  - `AHeadlessFirstPersonCharacter` (`ACharacter` capsule collision, gravity, stair climbing, sprint, jump, subtle head-bob, `F` Walk/Fly toggle, `Tab` mouse capture toggle, `H` HUD toggle).
+  - `AHeadlessDemoHUD` polls `GShaderCompilingManager->GetNumRemainingJobs()` and renders a centered progress overlay whenever GPU shaders are warming so users never see an unexplained black screen.
 - **Slim 16 GB Laptop Build Kit:**
-  - `scripts/setup-mac-slim.sh` (and `scripts/setup-win-slim.ps1`) fetches UE `5.9.0-release` and trims `GitDependencies` from **93.4 GB → ~22 GB** (`8.6 GiB` download on Mac arm64).
-  - `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` sets `bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`, and `DebugInfoMode.None` on macOS.
-  - `config/BuildConfiguration.mac16gb.xml` caps `MaxParallelActions=2` to prevent swap-thrashing on 16 GB Macs.
+  - `scripts/setup-mac-slim.sh` / `scripts/setup-win-slim.ps1` trims `GitDependencies` from **93.4 GB → ~22 GB** (`8.6 GiB` download on Mac arm64) while keeping `Engine/Platforms/Wasm` and `ShaderFormatWGSL` (`libue_tint.a`) intact.
+  - `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` sets `bBuildAllModules = false`, `bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`, and `DebugInfoMode.None` on macOS.
+  - `config/BuildConfiguration.mac16gb.xml` caps `MaxParallelActions=2` to avoid linker OOMs and swap thrashing on 16 GB Apple Silicon.
 
 ---
 
-## Verified Benchmarks (Apple M1 Pro, 16 GB RAM, macOS)
+## Measured Benchmarks (Apple M1 Pro, 16 GB RAM, macOS 15.7.7, Xcode 16.4)
 
-| Metric | Stock UE 5.9 Source | **`ue5-headless-mcp`** |
+Measured on UE `5.9.0-release` (`HeadlessAIEditor`, Mac arm64 Development):
+
+| Metric | Stock UE 5.9 Reference | **`ue5-headless-mcp` (Measured)** |
 |---|---|---|
-| Binary dependencies (`Commit.gitdeps.xml`) | **93.4 GB** uncompressed | **8.6 GiB download (~22 GB on disk)** |
-| First-time C++ build graph | ~6,000–8,000+ actions | **2,175 actions** (`bAllowEnginePluginsEnabledByDefault = false`) |
+| Binary dependencies (`Commit.gitdeps.xml`) | **93.4 GB** uncompressed (all platforms) | **8.6 GiB download (~22 GB on disk)** |
+| First-time C++ build graph | ~6,000–8,000+ actions (all default plugins) | **2,175 actions** (`bAllowEnginePluginsEnabledByDefault = false`) |
 | Incremental plugin rebuild (`UnrealHeadlessMCP`) | — | **6.6 – 8.9 seconds** |
-| Cold boot to live MCP (`-nullrhi`) | 15+ min (first Metal shaders) | **20 – 22 seconds** (0 shaders / 0 GPU) |
-| Live physical RAM (`headless_status`) | ~8–12 GB (GUI Editor) | **978 MB (~0.98 GB)** |
+| Cold boot to live MCP (`-nullrhi`) | First-launch GUI shader warm-up | **20 – 22 seconds** (0 shaders / 0 GPU) |
+| Live physical RAM (`headless_status`) | Typical GUI Editor: ~8–12 GB | **978 – 981 MB** |
+| Procedural `PortalCanyon.umap` build over MCP | — | **< 1.5 seconds** (18 meshes, 5 lights, saved `.umap`) |
 
 ---
 
 ## Quick Start
 
-### macOS (Apple Silicon — Live-Verified End-to-End)
-*Prerequisites: Xcode + ~60 GB free disk space.*
+### macOS (Apple Silicon — Verified End-to-End)
+*Prerequisites: Xcode + ~60 GB free disk space (external SSD supported via `BUILD_STORAGE_DIR`).*
 
 ```bash
 # 1. Fetch UE 5.9.0-release (prompts for EULA) + pull trimmed Mac arm64 deps (~8.6 GiB)
@@ -54,77 +60,114 @@ Unreal Engine 5.9 introduced a native **Model Context Protocol (MCP)** server an
 #    Tip: pass MAX_PARALLEL=4 on 32+ GB Macs for faster first compile
 ./scripts/build-mac-slim.sh
 
-# 3. Start the headless MCP daemon (no Unreal Editor GUI, ~1 GB RAM)
+# 3. Start the headless MCP daemon (no Unreal Editor GUI, ~980 MB RAM)
 ./scripts/ue-mcpd start --port 8000
 
-# 4. In another terminal, procedurally build & save the Portal Canyon 3D demo over live MCP (< 1s)
+# 4. In another terminal, procedurally build & save PortalCanyon.umap over live MCP
 ./scripts/ue-mcpd demo
 
-# 5. Open the generated map in a playable high-end Lumen Metal window (WASD + Q/E + mouse-look)
+# 5. Open the generated map in a playable Lumen Metal window
+#    Controls: WASD Move | Shift Sprint | Space Jump | F Walk/Fly | Tab Cursor | H Hide HUD
 ./scripts/ue-mcpd play /Game/Maps/PortalCanyon
 ```
 
-Need on-demand GPU snapshots (`SceneCaptureToolset`) without opening the editor GUI?
+Need on-demand GPU captures (`SceneCaptureToolset`) without opening the editor GUI?
 ```bash
 ./scripts/ue-mcpd start --offscreen --port 8000
 ```
 
----
+### Connect Any MCP Client (Claude Code, Cursor, Custom Agents)
 
-## Opt-In Modular UE 5.9 Toolsets
+UE 5.9's native MCP server speaks **Streamable HTTP** (`protocolVersion: "2025-06-18"`):
 
-The default build stays slim (**2,175 actions**) by disabling all ~400 default-on plugins and enabling only core Blueprint, Geometry, Editor, FileSystem, SceneCapture, Perf, Python, and Automation toolsets.
-
-You can opt into any other UE 5.9 subsystem by adding its plugin name to `EnablePlugins` in `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` and `Plugins` in `HeadlessDemo/HeadlessDemo.uproject`, then re-running `./scripts/build-mac-slim.sh` (incremental delta compile):
-
-| Subsystem | UE 5.9 Plugin Name |
-|---|---|
-| **Niagara VFX** | `NiagaraToolsets` |
-| **Procedural Content Generation** | `PCGToolset` |
-| **Procedural Audio (MetaSounds)** | `MetaSoundToolset` |
-| **Materials & Texture Graph** | `TextureGraphToolset` |
-| **Cinematics & Offline Rendering** | `MovieRenderPipelineToolset`, `SequencerAnimMixerToolset` |
-| **Gameplay, AI & Physics** | `PhysicsToolsets`, `AIModuleToolset`, `StateTreeToolset`, `NavMeshToolset`, `GASToolsets` |
-| **Native Gaussian Splatting** | `GaussianSplat` |
-
-*(Note: Authoring, compiling, and saving assets works headlessly under `-nullrhi`; use `--offscreen` or `./scripts/ue-mcpd play` when you want to visually render GPU particles or shaders.)*
+```json
+{
+  "mcpServers": {
+    "unreal-headless": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp"
+    }
+  }
+}
+```
 
 ### Windows (Win64 — Experimental / Community Testing)
 *Prerequisites: Visual Studio 2022 (Game Development with C++ workload), Git, Python 3.*
 
 ```powershell
-# 1. Fetch UE 5.9.0-release + pull trimmed Win64 deps
 .\scripts\setup-win-slim.ps1
-
-# 2. Build ShaderCompileWorker + slim HeadlessAIEditor
 .\scripts\build-win-slim.ps1 -MaxParallel 4
-
-# 3. Start the headless MCP daemon
 .\scripts\ue-mcpd.ps1 -Command start -Port 8000
-
-# 4. In another terminal, run the live MCP scene demo
 .\scripts\ue-mcpd.ps1 -Command demo
-
-# 5. Launch the playable 3D window
 .\scripts\ue-mcpd.ps1 -Command play
 ```
 
 ---
 
+## Using With an Existing UE 5.9 Project
+
+Because `ue5-headless-mcp` patches **zero engine files**, you can drop the headless daemon into any existing UE 5.9 C++ project:
+
+1. Copy `HeadlessDemo/Plugins/UnrealHeadlessMCP/` into `<YourProject>/Plugins/UnrealHeadlessMCP/`.
+2. Enable `ModelContextProtocol`, `ToolsetRegistry`, and `UnrealHeadlessMCP` in `<YourProject>.uproject` (optionally add a lean `<YourProject>HeadlessEditor.Target.cs` modeled on `HeadlessAIEditor.Target.cs` if you want a smaller compile graph).
+3. Launch headlessly against any existing map:
+   ```bash
+   UnrealEditor-Cmd "<YourProject>.uproject" -run=McpDaemon -nullrhi -Map=/Game/Maps/YourLevel -Port=8000 -unattended -nop4 -nosplash -nosound -stdout
+   ```
+
+---
+
+## Engine Feature Support & Opt-In Toolsets
+
+Core UE 5.9 engine runtime systems (**Nanite**, **Software Lumen GI & Reflections**, **Virtual Shadow Maps**, **Chaos Physics**, **Enhanced Input**, **Skeletal Meshes & Animation Blueprints**) remain built into `Engine`. What `HeadlessAIEditor.Target.cs` disables by default are the ~400 optional editor plugins so first builds stay fast on 16 GB laptops.
+
+Enable any UE 5.9 subsystem by adding its plugin name to `EnablePlugins` in `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` and `Plugins` in `HeadlessDemo/HeadlessDemo.uproject`, then running `./scripts/build-mac-slim.sh` (incremental delta compile):
+
+| Subsystem | UE 5.9 Plugin Name(s) |
+|---|---|
+| **Animation & Control Rig** | `ControlRig`, `ControlRigSpline`, `IKRig`, `AnimationLocomotionLibrary` |
+| **Niagara VFX** | `Niagara`, `NiagaraToolsets` |
+| **Procedural Content Generation** | `PCG`, `PCGToolset` |
+| **Procedural Audio (MetaSounds)** | `Metasound`, `MetaSoundToolset` |
+| **Materials & Texture Graph** | `TextureGraphToolset` |
+| **Cinematics & Offline Rendering** | `MovieRenderPipelineToolset`, `SequencerAnimMixerToolset` |
+| **Gameplay, AI & Physics** | `PhysicsToolsets`, `AIModuleToolset`, `StateTreeToolset`, `NavMeshToolset`, `GASToolsets` |
+| **Native Gaussian Splatting** | `GaussianSplat` |
+
+*(Note: Authoring, editing, compiling, and saving assets works under `-nullrhi`; use `--offscreen` or `./scripts/ue-mcpd play` whenever you want GPU rendering, captures, or shader previews.)*
+
+---
+
+## Experimental UE 5.9 Web Export (WebAssembly + WebGPU)
+
+UE 5.9 ships a native `Wasm` platform (`Engine/Platforms/Wasm`) compiling projects to **wasm64 + WebGPU** (mobile forward `SP_WEBGPU_ES3_1` and mobile deferred `SP_WEBGPU_ES3_1_DEFERRED` tiers; note that Nanite and Virtual Shadow Maps fall back on web per `Engine/Platforms/Wasm/Docs/SupportMatrix.md`).
+
+`HeadlessDemo` includes a standalone `HeadlessDemo.Target.cs` game target, and our slim setup preserves `Engine/Platforms/Wasm` + `ShaderFormatWGSL` (`libue_tint.a`). To package for Web:
+
+1. Install **Emscripten `6.0.10`** (`Engine/Platforms/Wasm/Config/Wasm_SDK.json`) and export `WASM_EMSDK_ROOT=/path/to/emsdk`.
+2. Run:
+   ```bash
+   ./scripts/ue-mcpd package-web
+   ```
+   See Epic's `Engine/Platforms/Wasm/Docs/GettingStarted.md` and `Deploy.md` for COOP/COEP headers, Brotli, and browser hosting requirements.
+
+---
+
 ## Repository Layout
 
-- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet`, `HeadlessProceduralBuilder` (procedural `PortalRing`, `GlowRing`, `Octahedron`, `SteppedPedestal`, `CanyonTerrain`, `BasaltCliff`, `Boulder`, `M_HeadlessPBR`), and MCP tools (`headless_status`, `headless_apply_scene`, `headless_inspect_scene`, `headless_shutdown`)
-- `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` — Lean desktop Editor target (`bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`)
-- `HeadlessDemo/Source/HeadlessDemo/` — Playable `AHeadlessDemoGameMode` (`ADefaultPawn` fly-cam)
+- `HeadlessDemo/Plugins/UnrealHeadlessMCP/` — `McpDaemonCommandlet`, `HeadlessProceduralBuilder` (watertight outward-wound `PortalRing`, `GlowRing`, `PedestalGlowRing`, `Octahedron`, `SteppedPedestal`, `CanyonTerrain`, `BasaltCliff`, `Boulder`, per-poly collision, `M_HeadlessPBR`), and MCP tools (`headless_status`, `headless_apply_scene`, `headless_inspect_scene`, `headless_shutdown`)
+- `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` — Lean Desktop Editor target (`bAllowEnginePluginsEnabledByDefault = false`, `bCompileCEF3 = false`)
+- `HeadlessDemo/Source/HeadlessDemo.Target.cs` — Standalone Game target for Desktop & UE 5.9 Wasm/WebGPU packaging
+- `HeadlessDemo/Source/HeadlessDemo/` — Playable `AHeadlessFirstPersonCharacter`, `AHeadlessDemoHUD` (live shader-compile progress + controls pill), and `AHeadlessDemoGameMode`
 - `config/BuildConfiguration.mac16gb.xml` — 16 GB Apple Silicon UBT profile
 - `scripts/` — macOS bash (`setup-mac-slim.sh`, `build-mac-slim.sh`, `ue-mcpd`) and Windows PowerShell (`setup-win-slim.ps1`, `build-win-slim.ps1`, `ue-mcpd.ps1`)
-- `demos/portal-canyon.json`, `demos/neon-alley.json` & `demos/mcp_smoke_test.py` — declarative JSON scene specs & zero-dependency MCP smoke test
+- `demos/portal-canyon.json`, `demos/neon-alley.json` & `demos/mcp_smoke_test.py` — declarative JSON scene specs & zero-dependency Streamable HTTP MCP smoke test
 
 ---
 
 ## License & Attribution
 
-- Original scripts, plugin wrapper, and demo specs in this repository are licensed under the [MIT License](LICENSE).
+- Original scripts, plugin wrapper, targets, and demo specs in this repository are licensed under the [MIT License](LICENSE).
 - Unreal Engine 5.9 source code and compiled binaries / Modified Code are governed by the **Unreal Engine EULA** (`UnrealEngine/LICENSE.txt` / https://www.unrealengine.com/eula).
 - Unreal® is a trademark or registered trademark of Epic Games, Inc. in the United States of America and elsewhere.
 - Unreal® Engine, Copyright 1998 - 2026, Epic Games, Inc. All rights reserved.
