@@ -1,6 +1,6 @@
 # ue5-headless-mcp
 
-![ue5-headless-mcp Benchmarks](assets/benchmark.png)
+![ue5-headless-mcp Benchmarks](assets/benchmark-860x720.png)
 
 > **NOTICE (Unreal Engine 5.9 EULA Section 7 Disclosure):**  
 > `ue5-headless-mcp` is an **independently maintained modified fork / build kit for Unreal Engine 5.9**, not affiliated with or endorsed by Epic Games, Inc. Unreal Engine 5.9 and any compiled Engine Products are governed by the Unreal Engine End User License Agreement (`UnrealEngine/LICENSE.txt` / https://www.unrealengine.com/eula).
@@ -68,6 +68,26 @@ Need on-demand GPU snapshots (`SceneCaptureToolset`) without opening the editor 
 ```bash
 ./scripts/ue-mcpd start --offscreen --port 8000
 ```
+
+---
+
+## Opt-In Modular UE 5.9 Toolsets
+
+The default build stays slim (**2,175 actions**) by disabling all ~400 default-on plugins and enabling only core Blueprint, Geometry, Editor, FileSystem, SceneCapture, Perf, Python, and Automation toolsets.
+
+You can opt into any other UE 5.9 subsystem by adding its plugin name to `EnablePlugins` in `HeadlessDemo/Source/HeadlessAIEditor.Target.cs` and `Plugins` in `HeadlessDemo/HeadlessDemo.uproject`, then re-running `./scripts/build-mac-slim.sh` (incremental delta compile):
+
+| Subsystem | UE 5.9 Plugin Name |
+|---|---|
+| **Niagara VFX** | `NiagaraToolsets` |
+| **Procedural Content Generation** | `PCGToolset` |
+| **Procedural Audio (MetaSounds)** | `MetaSoundToolset` |
+| **Materials & Texture Graph** | `TextureGraphToolset` |
+| **Cinematics & Offline Rendering** | `MovieRenderPipelineToolset`, `SequencerAnimMixerToolset` |
+| **Gameplay, AI & Physics** | `PhysicsToolsets`, `AIModuleToolset`, `StateTreeToolset`, `NavMeshToolset`, `GASToolsets` |
+| **Native Gaussian Splatting** | `GaussianSplat` |
+
+*(Note: Authoring, compiling, and saving assets works headlessly under `-nullrhi`; use `--offscreen` or `./scripts/ue-mcpd play` when you want to visually render GPU particles or shaders.)*
 
 ### Windows (Win64 — Experimental / Community Testing)
 *Prerequisites: Visual Studio 2022 (Game Development with C++ workload), Git, Python 3.*
