@@ -1,0 +1,117 @@
+{
+  "clear_existing": true,
+  "player_start": {
+    "location": [-450, 0, 150],
+    "rotation": [-5, 0, 0]
+  },
+  "sky_light": {
+    "intensity": 0.45,
+    "color": [0.22, 0.32, 0.55]
+  },
+  "fog": {
+    "density": 0.015,
+    "color": [0.03, 0.05, 0.12]
+  },
+  "actors": [
+    {
+      "label": "AlleyFloor",
+      "shape_or_mesh": "Plane",
+      "location": [0, 0, 0],
+      "rotation": [0, 0, 0],
+      "scale": [16, 8, 1],
+      "color": [0.08, 0.09, 0.13]
+    },
+    {
+      "label": "LeftBuilding",
+      "shape_or_mesh": "Cube",
+      "location": [0, -380, 250],
+      "rotation": [0, 0, 0],
+      "scale": [12, 2, 5],
+      "color": [0.10, 0.11, 0.18]
+    },
+    {
+      "label": "RightBuilding",
+      "shape_or_mesh": "Cube",
+      "location": [0, 380, 300],
+      "rotation": [0, 0, 0],
+      "scale": [12, 2, 6],
+      "color": [0.12, 0.10, 0.17]
+    },
+    {
+      "label": "BackWall",
+      "shape_or_mesh": "Cube",
+      "location": [620, 0, 260],
+      "rotation": [0, 0, 0],
+      "scale": [1, 8, 5.2],
+      "color": [0.07, 0.08, 0.14]
+    },
+    {
+      "label": "CyanNeonPillar",
+      "shape_or_mesh": "Cylinder",
+      "location": [180, -210, 130],
+      "rotation": [0, 0, 0],
+      "scale": [0.45, 0.45, 2.6],
+      "color": [0.05, 0.95, 1.0]
+    },
+    {
+      "label": "MagentaNeonPillar",
+      "shape_or_mesh": "Cylinder",
+      "location": [180, 210, 130],
+      "rotation": [0, 0, 0],
+      "scale": [0.45, 0.45, 2.6],
+      "color": [1.0, 0.12, 0.65]
+    },
+    {
+      "label": "HeroMonolith",
+      "shape_or_mesh": "Sphere",
+      "location": [280, 0, 130],
+      "rotation": [0, 0, 0],
+      "scale": [1.6, 1.6, 1.6],
+      "color": [0.95, 0.85, 0.35]
+    },
+    {
+      "label": "BeaconCone",
+      "shape_or_mesh": "Cone",
+      "location": [-120, 160, 80],
+      "rotation": [0, 0, 0],
+      "scale": [1.0, 1.0, 1.6],
+      "color": [0.25, 0.95, 0.55]
+    }
+  ],
+  "lights": [
+    {
+      "label": "MoonlightKey",
+      "type": "Directional",
+      "location": [0, 0, 800],
+      "rotation": [-50, 35, 0],
+      "intensity": 3.0,
+      "color": [0.55, 0.72, 1.0]
+    },
+    {
+      "label": "CyanNeonGlow",
+      "type": "Point",
+      "location": [180, -170, 220],
+      "intensity": 18000,
+      "color": [0.05, 0.95, 1.0],
+      "attenuation_radius": 1100
+    },
+    {
+      "label": "MagentaRimLight",
+      "type": "Point",
+      "location": [180, 170, 220],
+      "intensity": 16000,
+      "color": [1.0, 0.12, 0.65],
+      "attenuation_radius": 1100
+    },
+    {
+      "label": "HeroSpotLight",
+      "type": "Spot",
+      "location": [280, 0, 460],
+      "rotation": [-90, 0, 0],
+      "intensity": 25000,
+      "color": [1.0, 0.92, 0.75],
+      "attenuation_radius": 1000
+    }
+  ],
+  "save_map": "/Game/Maps/NeonAlleyHeadless"
+}

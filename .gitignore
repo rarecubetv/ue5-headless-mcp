@@ -1,0 +1,21 @@
+# Upstream Unreal Engine 5.9 checkout or symlink (no trailing slash so symlinks are also ignored)
+UnrealEngine
+
+# Build outputs, generated maps & local caches (matches both dirs and symlinks)
+HeadlessDemo/Binaries
+HeadlessDemo/Build
+HeadlessDemo/Content
+HeadlessDemo/Intermediate
+HeadlessDemo/Saved
+HeadlessDemo/DerivedDataCache
+HeadlessDemo/Plugins/*/Binaries
+HeadlessDemo/Plugins/*/Intermediate
+
+# Python & OS artifacts
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+
+# Local scratch notes
+IDEAS.md

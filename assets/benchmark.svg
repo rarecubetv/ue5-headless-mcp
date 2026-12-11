@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <style>
+      .sans-black { font-family: 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; font-weight: 800; fill: #111111; }
+      .sans-bold  { font-family: 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'Inter', sans-serif; font-weight: 700; fill: #111111; }
+      .mono-b     { font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', monospace; font-weight: 700; fill: #111111; }
+      .mono-mid   { font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', monospace; font-weight: 500; fill: #555555; }
+      .mono-mute  { font-family: 'SF Mono', 'JetBrains Mono', 'Menlo', monospace; fill: #777777; }
+    </style>
+
+    <!-- Crisp 45-degree diagonal hatch pattern for Stock UE 5.9 baseline bars -->
+    <pattern id="diagHatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="10" height="10" fill="#F4F4F2"/>
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#9E9E9A" stroke-width="2.6"/>
+    </pattern>
+  </defs>
+
+  <!-- Matte paper surround + crisp white card -->
+  <rect x="0" y="0" width="1280" height="720" fill="#F5F5F3"/>
+  <rect x="28" y="28" width="1224" height="664" fill="#FFFFFF" stroke="#111111" stroke-width="2"/>
+
+  <!-- ================= HEADER ================= -->
+  <text x="68" y="88" class="sans-black" font-size="38" letter-spacing="-1.1">ue5-headless-mcp</text>
+  <text x="68" y="116" class="mono-mid" font-size="14.5">Unreal Engine 5.9 Benchmark · 16 GB Apple M1 Pro</text>
+
+  <!-- Crisp Legend with Striped Stock Swatch -->
+  <rect x="852" y="72" width="16" height="16" fill="#111111"/>
+  <text x="876" y="85" class="mono-b" font-size="13">Headless Fork</text>
+
+  <rect x="1034" y="72" width="16" height="16" fill="url(#diagHatch)" stroke="#555555" stroke-width="1.4"/>
+  <text x="1058" y="85" class="mono-mid" font-size="13">Stock UE 5.9</text>
+
+  <line x1="28" y1="140" x2="1252" y2="140" stroke="#111111" stroke-width="1.8"/>
+
+  <!-- ================= 4 BOLD, EASY-TO-READ BENCHMARK ROWS ================= -->
+  <!-- Row 1: Dependency Footprint (93.4 GB -> 22.0 GB = 23.6% = 172px) -->
+  <g transform="translate(0, 166)">
+    <text x="68" y="25" class="sans-bold" font-size="18">Dependencies</text>
+    <text x="68" y="47" class="mono-mute" font-size="12.5">Disk setup size</text>
+
+    <rect x="330" y="2" width="730" height="22" fill="url(#diagHatch)" stroke="#666666" stroke-width="1.2"/>
+    <rect x="968" y="4" width="88" height="18" fill="#FFFFFF"/>
+    <text x="1048" y="18" text-anchor="end" class="mono-mid" font-size="13">93.4 GB</text>
+
+    <rect x="330" y="30" width="172" height="24" fill="#111111"/>
+    <text x="516" y="47" class="mono-b" font-size="15.5">22.0 GB</text>
+
+    <text x="1212" y="41" text-anchor="end" class="sans-black" font-size="28">-76%</text>
+  </g>
+  <line x1="68" y1="242" x2="1212" y2="242" stroke="#E8E8E4" stroke-width="1.2"/>
+
+  <!-- Row 2: Live Physical RAM (~10.0 GB -> 0.98 GB = 9.8% = 72px) -->
+  <g transform="translate(0, 258)">
+    <text x="68" y="25" class="sans-bold" font-size="18">Live RAM</text>
+    <text x="68" y="47" class="mono-mute" font-size="12.5">Active memory</text>
+
+    <rect x="330" y="2" width="730" height="22" fill="url(#diagHatch)" stroke="#666666" stroke-width="1.2"/>
+    <rect x="960" y="4" width="96" height="18" fill="#FFFFFF"/>
+    <text x="1048" y="18" text-anchor="end" class="mono-mid" font-size="13">~10.0 GB</text>
+
+    <rect x="330" y="30" width="72" height="24" fill="#111111"/>
+    <text x="416" y="47" class="mono-b" font-size="15.5">0.98 GB (978 MB)</text>
+
+    <text x="1212" y="41" text-anchor="end" class="sans-black" font-size="28">-90%</text>
+  </g>
+  <line x1="68" y1="334" x2="1212" y2="334" stroke="#E8E8E4" stroke-width="1.2"/>
+
+  <!-- Row 3: C++ Build Graph (~7,000 -> 2,175 = 31.1% = 227px) -->
+  <g transform="translate(0, 350)">
+    <text x="68" y="25" class="sans-bold" font-size="18">C++ Build Graph</text>
+    <text x="68" y="47" class="mono-mute" font-size="12.5">First compile actions</text>
+
+    <rect x="330" y="2" width="730" height="22" fill="url(#diagHatch)" stroke="#666666" stroke-width="1.2"/>
+    <rect x="916" y="4" width="140" height="18" fill="#FFFFFF"/>
+    <text x="1048" y="18" text-anchor="end" class="mono-mid" font-size="13">~7,000 actions</text>
+
+    <rect x="330" y="30" width="227" height="24" fill="#111111"/>
+    <text x="571" y="47" class="mono-b" font-size="15.5">2,175 actions</text>
+
+    <text x="1212" y="41" text-anchor="end" class="sans-black" font-size="28">-69%</text>
+  </g>
+  <line x1="68" y1="426" x2="1212" y2="426" stroke="#E8E8E4" stroke-width="1.2"/>
+
+  <!-- Row 4: Cold Boot to Live MCP (15+ min -> 22.0 sec = 2.4% = 20px) -->
+  <g transform="translate(0, 442)">
+    <text x="68" y="25" class="sans-bold" font-size="18">Cold Boot to MCP</text>
+    <text x="68" y="47" class="mono-mute" font-size="12.5">Ready for AI agent</text>
+
+    <rect x="330" y="2" width="730" height="22" fill="url(#diagHatch)" stroke="#666666" stroke-width="1.2"/>
+    <rect x="862" y="4" width="194" height="18" fill="#FFFFFF"/>
+    <text x="1048" y="18" text-anchor="end" class="mono-mid" font-size="13">15+ min (first shaders)</text>
+
+    <rect x="330" y="30" width="20" height="24" fill="#111111"/>
+    <text x="364" y="47" class="mono-b" font-size="15.5">22.0 sec (-nullrhi)</text>
+
+    <text x="1212" y="41" text-anchor="end" class="sans-black" font-size="28">0 GPU</text>
+  </g>
+
+  <!-- ================= BOTTOM 3 KPI STRIP ================= -->
+  <line x1="28" y1="526" x2="1252" y2="526" stroke="#111111" stroke-width="1.8"/>
+  <line x1="436" y1="526" x2="436" y2="634" stroke="#111111" stroke-width="1.2"/>
+  <line x1="844" y1="526" x2="844" y2="634" stroke="#111111" stroke-width="1.2"/>
+
+  <text x="68" y="576" class="sans-black" font-size="36">978 MB</text>
+  <text x="68" y="606" class="mono-mid" font-size="13">HEADLESS RAM · 6.1% OF 16 GB</text>
+
+  <text x="476" y="576" class="sans-black" font-size="36">8.9 sec</text>
+  <text x="476" y="606" class="mono-mid" font-size="13">INCREMENTAL C++ REBUILD</text>
+
+  <text x="884" y="576" class="sans-black" font-size="36">1 JSON Call</text>
+  <text x="884" y="606" class="mono-mid" font-size="13">BUILDS &amp; SAVES .UMAP SCENE</text>
+
+  <!-- ================= FOOTER ================= -->
+  <line x1="28" y1="634" x2="1252" y2="634" stroke="#DCDCD8" stroke-width="1.2"/>
+  <text x="68" y="668" class="mono-mid" font-size="13">$ ./scripts/ue-mcpd start  →  http://127.0.0.1:8000/mcp</text>
+  <text x="1212" y="668" text-anchor="end" class="mono-mute" font-size="12">Independently maintained fork of Unreal Engine 5.9 (EULA §7)</text>
+</svg>

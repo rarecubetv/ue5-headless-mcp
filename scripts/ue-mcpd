@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+UE_DIR="${UE_DIR:-$ROOT_DIR/UnrealEngine}"
+PROJECT_FILE="$ROOT_DIR/HeadlessDemo/HeadlessDemo.uproject"
+BUILD_STORAGE_DIR="${BUILD_STORAGE_DIR:-}"
+
+# Auto-detect if HeadlessDemo/Intermediate is symlinked to an external build dir
+if [ -z "$BUILD_STORAGE_DIR" ] && [ -L "$ROOT_DIR/HeadlessDemo/Intermediate" ]; then
+  LINK_TARGET="$(cd -P "$ROOT_DIR/HeadlessDemo/Intermediate" && pwd)"
+  BUILD_STORAGE_DIR="$(dirname "$(dirname "$LINK_TARGET")")"
+fi
+
+if [ -n "$BUILD_STORAGE_DIR" ]; then
+  mkdir -p "$BUILD_STORAGE_DIR/tmp" "$BUILD_STORAGE_DIR/ddc"
+  export TMPDIR="$BUILD_STORAGE_DIR/tmp"
+  export UE_LocalDataCachePath="$BUILD_STORAGE_DIR/ddc"
+fi
+
+find_editor_bin() {
+  local candidates=(
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor"
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor-Cmd"
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor"
+    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor-Cmd"
+    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
+  )
+  for bin in "${candidates[@]}"; do
+    if [ -x "$bin" ]; then
+      echo "$bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_gui_bin() {
+  local candidates=(
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor"
+    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
+  )
+  for bin in "${candidates[@]}"; do
+    if [ -x "$bin" ]; then
+      echo "$bin"
+      return 0
+    fi
+  done
+  return 1
+}
+
+CMD="${1:-start}"
+shift || true
+
+case "$CMD" in
+  start)
+    PORT="8000"
+    RHI_FLAG="-nullrhi"
+    EXTRA_ARGS=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --offscreen) RHI_FLAG="-RenderOffscreen"; shift ;;
+        --port) PORT="$2"; shift 2 ;;
+        *) EXTRA_ARGS+=("$1"); shift ;;
+      esac
+    done
+
+    BIN="$(find_editor_bin)" || {
+      echo "ERROR: No compiled HeadlessAIEditor / UnrealEditor binary found."
+      echo "Run ./scripts/setup-mac-slim.sh && ./scripts/build-mac-slim.sh first."
+      exit 1
+    }
+
+    exec "$BIN" "$PROJECT_FILE" \
+      -run=McpDaemon \
+      "$RHI_FLAG" \
+      -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput \
+      -ModelContextProtocolStartServer \
+      "-Port=$PORT" \
+      ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+    ;;
+  demo)
+    python3 "$ROOT_DIR/demos/mcp_smoke_test.py" "$@"
+    ;;
+  play)
+    MAP="${1:-/Game/Maps/NeonAlleyHeadless}"
+    shift || true
+    BIN="$(find_gui_bin)" || {
+      echo "ERROR: No compiled HeadlessAIEditor.app binary found."
+      exit 1
+    }
+    echo "Launching playable 3D Metal window for $MAP (WASD + Q/E + mouse-look)..."
+    exec "$BIN" "$PROJECT_FILE" "$MAP" \
+      -game -windowed -ResX=1280 -ResY=720 "$@"
+    ;;
+  editor)
+    MAP="${1:-/Game/Maps/NeonAlleyHeadless}"
+    shift || true
+    BIN="$(find_gui_bin)" || {
+      echo "ERROR: No compiled HeadlessAIEditor.app binary found."
+      exit 1
+    }
+    echo "Launching slim HeadlessAIEditor GUI for $MAP..."
+    exec "$BIN" "$PROJECT_FILE" "$MAP" "$@"
+    ;;
+  *)
+    echo "Usage:"
+    echo "  $0 start [--offscreen] [--port 8000] [extra UE args...]"
+    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/neon-alley.json]"
+    echo "  $0 play [/Game/Maps/NeonAlleyHeadless] [extra UE args...]"
+    echo "  $0 editor [/Game/Maps/NeonAlleyHeadless] [extra UE args...]"
+    exit 1
+    ;;
+esac

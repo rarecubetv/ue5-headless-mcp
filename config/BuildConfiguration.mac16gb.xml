@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">
+  <BuildConfiguration>
+    <!-- Prevent swap-thrashing on 16 GB unified memory Apple Silicon Macs -->
+    <MaxParallelActions>2</MaxParallelActions>
+    <bAllCores>false</bAllCores>
+    <bUseUBTMakefiles>true</bUseUBTMakefiles>
+    <bIgnoreOutdatedImportLibraries>true</bIgnoreOutdatedImportLibraries>
+    <bAllowUBAExecutor>false</bAllowUBAExecutor>
+  </BuildConfiguration>
+</Configuration>

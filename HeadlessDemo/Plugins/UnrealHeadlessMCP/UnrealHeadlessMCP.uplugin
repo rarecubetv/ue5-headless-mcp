@@ -1,0 +1,29 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "Unreal Headless MCP",
+	"Description": "Persistent headless MCP daemon commandlet and declarative JSON scene tools for AI-driven Unreal Engine 5.9 workflows.",
+	"Category": "AI",
+	"CreatedBy": "Independently Maintained Unreal Engine 5.9 Fork Community",
+	"CreatedByURL": "",
+	"DocsURL": "",
+	"CanContainContent": false,
+	"IsBetaVersion": false,
+	"IsExperimentalVersion": true,
+	"Installed": false,
+	"EnabledByDefault": true,
+	"Modules": [
+		{
+			"Name": "UnrealHeadlessMCP",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "ModelContextProtocol",
+			"Enabled": true
+		}
+	]
+}

@@ -1,0 +1,80 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "",
+	"Category": "Samples",
+	"Description": "Slim headless AI-first Unreal Engine 5.9 demo project powered by UnrealHeadlessMCP.",
+	"DisableEnginePluginsByDefault": true,
+	"Modules": [
+		{
+			"Name": "HeadlessDemo",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "ModelContextProtocol",
+			"Enabled": true
+		},
+		{
+			"Name": "ToolsetRegistry",
+			"Enabled": true
+		},
+		{
+			"Name": "UnrealHeadlessMCP",
+			"Enabled": true
+		},
+		{
+			"Name": "PythonScriptPlugin",
+			"Enabled": true
+		},
+		{
+			"Name": "EditorScriptingUtilities",
+			"Enabled": true
+		},
+		{
+			"Name": "ContentBrowserAssetDataSource",
+			"Enabled": true
+		},
+		{
+			"Name": "ContentBrowserClassDataSource",
+			"Enabled": true
+		},
+		{
+			"Name": "EngineAssetDefinitions",
+			"Enabled": true
+		},
+		{
+			"Name": "AssetManagerEditor",
+			"Enabled": true
+		},
+		{
+			"Name": "EditorToolset",
+			"Enabled": true
+		},
+		{
+			"Name": "FileSystemToolset",
+			"Enabled": true
+		},
+		{
+			"Name": "BlueprintToolsets",
+			"Enabled": true
+		},
+		{
+			"Name": "GeometryToolset",
+			"Enabled": true
+		},
+		{
+			"Name": "SceneCaptureToolset",
+			"Enabled": true
+		},
+		{
+			"Name": "AutomationTestToolset",
+			"Enabled": true
+		},
+		{
+			"Name": "PerfToolset",
+			"Enabled": true
+		}
+	]
+}
