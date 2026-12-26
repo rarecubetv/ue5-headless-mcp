@@ -35,6 +35,7 @@ if (-not (Test-Path (Join-Path $UeDir "Engine"))) {
         $tmpTar = Join-Path $env:TEMP "ue-5.9.0-release.tar.gz"
         Invoke-WebRequest -Uri "https://api.github.com/repos/UnrealEngine/UnrealEngine/tarball/5.9.0-release" -OutFile $tmpTar
         tar -xzf $tmpTar --strip-components=1 -C $UeDir
+        if ($LASTEXITCODE -ne 0) { throw "Could not unpack the download. Delete the incomplete $UeDir and run this script again." }
         Remove-Item -Force $tmpTar -ErrorAction SilentlyContinue
     }
 }

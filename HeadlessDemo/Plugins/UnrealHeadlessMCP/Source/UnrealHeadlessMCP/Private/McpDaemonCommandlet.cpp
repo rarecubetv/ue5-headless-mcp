@@ -21,6 +21,9 @@ UMcpDaemonCommandlet::UMcpDaemonCommandlet()
 	IsServer = false;
 	LogToConsole = true;
 	ShowErrorCount = false;
+	// Exit with what Main() returns: by default the engine turns a 0 into 1 when anything logged an error,
+	// and the slim editor always logs a few harmless ones about left-out content while it starts.
+	UseCommandletResultAsExitCode = true;
 }
 
 int32 UMcpDaemonCommandlet::Main(const FString& Params)
@@ -58,7 +61,11 @@ int32 UMcpDaemonCommandlet::Main(const FString& Params)
 	if ((FParse::Value(*Params, TEXT("Map="), MapPath) || FParse::Value(FullCmdLine, TEXT("Map="), MapPath)) && !MapPath.IsEmpty())
 	{
 		UE_LOG(LogUnrealHeadlessMCP, Display, TEXT("Loading map: %s"), *MapPath);
-		FEditorFileUtils::LoadMap(MapPath, /*bLoadAsTemplate=*/false, /*bShowProgress=*/false);
+		if (!FEditorFileUtils::LoadMap(MapPath, /*bLoadAsTemplate=*/false, /*bShowProgress=*/false))
+		{
+			UE_LOG(LogUnrealHeadlessMCP, Error, TEXT("Could not load map: %s"), *MapPath);
+			return 1;
+		}
 	}
 	else if (GEditor && !GEditor->GetEditorWorldContext().World())
 	{

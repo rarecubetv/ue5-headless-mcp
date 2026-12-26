@@ -2,7 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-UE_DIR="$(cd -P "${UE_DIR:-$ROOT_DIR/UnrealEngine}" && pwd)"
+UE_DIR="${UE_DIR:-$ROOT_DIR/UnrealEngine}"
+if [ ! -d "$UE_DIR/Engine" ]; then
+  echo "ERROR: No Unreal Engine source at $UE_DIR. Run ./scripts/setup-mac-slim.sh first, or set UE_DIR."
+  exit 1
+fi
+UE_DIR="$(cd -P "$UE_DIR" && pwd)"
 PROJECT_FILE="$ROOT_DIR/HeadlessDemo/HeadlessDemo.uproject"
 MAX_PARALLEL="${MAX_PARALLEL:-2}"
 BUILD_STORAGE_DIR="${BUILD_STORAGE_DIR:-}"

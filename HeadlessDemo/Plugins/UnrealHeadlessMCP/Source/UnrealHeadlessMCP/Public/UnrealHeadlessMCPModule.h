@@ -8,7 +8,7 @@ class FUnrealHeadlessMCPModule : public IModuleInterface
 {
 public:
 	static constexpr const TCHAR* ForkDisclosureText =
-		TEXT("Unreal-Headless-MCP is an independently maintained modified fork/distribution of Unreal Engine 5.9, governed by the Unreal Engine EULA (LICENSE.txt).");
+		TEXT("ue5-headless-mcp is an independently maintained build kit and MCP plugin for Unreal Engine 5.9, not affiliated with or endorsed by Epic Games. Unreal Engine is governed by the Unreal Engine EULA (LICENSE.txt).");
 
 	virtual void StartupModule() override;
 	virtual void ShutdownModule() override;

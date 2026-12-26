@@ -1,52 +1,108 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT_DIR="$(cd -P "$(dirname "$0")/.." && pwd)"
 UE_DIR="${UE_DIR:-$ROOT_DIR/UnrealEngine}"
 PROJECT_FILE="$ROOT_DIR/HeadlessDemo/HeadlessDemo.uproject"
+KIT_PLUGIN="$ROOT_DIR/HeadlessDemo/Plugins/UnrealHeadlessMCP/UnrealHeadlessMCP.uplugin"
 BUILD_STORAGE_DIR="${BUILD_STORAGE_DIR:-}"
 
-# Auto-detect if HeadlessDemo/Intermediate is symlinked to an external build dir
-if [ -z "$BUILD_STORAGE_DIR" ] && [ -L "$ROOT_DIR/HeadlessDemo/Intermediate" ]; then
-  LINK_TARGET="$(cd -P "$ROOT_DIR/HeadlessDemo/Intermediate" && pwd)"
-  BUILD_STORAGE_DIR="$(dirname "$(dirname "$LINK_TARGET")")"
-fi
+fail() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
 
-if [ -n "$BUILD_STORAGE_DIR" ]; then
-  mkdir -p "$BUILD_STORAGE_DIR/tmp" "$BUILD_STORAGE_DIR/ddc"
-  export TMPDIR="$BUILD_STORAGE_DIR/tmp"
-  export UE_LocalDataCachePath="$BUILD_STORAGE_DIR/ddc"
-fi
+# Sets the shader cache folder, unless the caller exported one already
+use_shader_cache() {
+  if [ -z "${UE_LocalDataCachePath:-}" ]; then
+    mkdir -p "$1"
+    export UE_LocalDataCachePath="$1"
+  fi
+}
 
-find_editor_bin() {
-  local candidates=(
-    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor"
-    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor-Cmd"
-    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor"
-    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor-Cmd"
-    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
-  )
-  for bin in "${candidates[@]}"; do
+# Temp files and the shader cache for the kit's own project
+use_kit_caches() {
+  local storage="$BUILD_STORAGE_DIR"
+  # Auto-detect if HeadlessDemo/Intermediate is symlinked to an external build dir
+  if [ -z "$storage" ] && [ -L "$ROOT_DIR/HeadlessDemo/Intermediate" ]; then
+    local link_target
+    link_target="$(cd -P "$ROOT_DIR/HeadlessDemo/Intermediate" 2>/dev/null && pwd)" \
+      || fail "HeadlessDemo/Intermediate links to a folder that is not there. Is the external drive connected?"
+    storage="$(dirname "$(dirname "$link_target")")"
+  fi
+
+  if [ -n "$storage" ]; then
+    mkdir -p "$storage/tmp"
+    storage="$(cd "$storage" && pwd)"
+    export TMPDIR="$storage/tmp"
+    use_shader_cache "$storage/ddc"
+  fi
+}
+
+# Another project keeps its own shader cache: next to its .uproject, or under BUILD_STORAGE_DIR/<Project>
+use_project_caches() {
+  local project_dir project_name storage
+  project_dir="$(dirname "$1")"
+  project_name="$(basename "$1" .uproject)"
+  if [ -n "$BUILD_STORAGE_DIR" ]; then
+    storage="$BUILD_STORAGE_DIR/$project_name"
+    mkdir -p "$storage/tmp"
+    storage="$(cd "$storage" && pwd)"
+    export TMPDIR="$storage/tmp"
+    use_shader_cache "$storage/ddc"
+  else
+    use_shader_cache "$project_dir/DerivedDataCache"
+  fi
+}
+
+# Prints the first executable candidate by its real path. Unreal works out relative paths from the
+# path it was started by, while the OS follows ".." from the real folder: started through a symlinked
+# Binaries folder (BUILD_STORAGE_DIR), it reads and saves another project's packages in the wrong place.
+first_executable() {
+  local bin
+  for bin in "$@"; do
     if [ -x "$bin" ]; then
-      echo "$bin"
+      echo "$(cd -P "$(dirname "$bin")" && pwd)/$(basename "$bin")"
       return 0
     fi
   done
   return 1
 }
 
-find_gui_bin() {
-  local candidates=(
-    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor"
+find_editor_bin() {
+  first_executable \
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor" \
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor-Cmd" \
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor" \
+    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor-Cmd" \
     "$UE_DIR/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
-  )
-  for bin in "${candidates[@]}"; do
-    if [ -x "$bin" ]; then
-      echo "$bin"
-      return 0
-    fi
-  done
-  return 1
+}
+
+find_gui_bin() {
+  first_executable \
+    "$ROOT_DIR/HeadlessDemo/Binaries/Mac/HeadlessAIEditor.app/Contents/MacOS/HeadlessAIEditor" \
+    "$UE_DIR/Engine/Binaries/Mac/UnrealEditor.app/Contents/MacOS/UnrealEditor"
+}
+
+no_editor() {
+  if [ -L "$ROOT_DIR/HeadlessDemo/Binaries" ] && [ ! -e "$ROOT_DIR/HeadlessDemo/Binaries" ]; then
+    fail "HeadlessDemo/Binaries links to a folder that is not there. Is the external drive connected?"
+  fi
+  fail "$1 Run ./scripts/setup-mac-slim.sh && ./scripts/build-mac-slim.sh first."
+}
+
+resolve_project() {
+  [ -f "$1" ] || fail "Project file not found: $1 (pass the path of a .uproject file)"
+  case "$1" in
+    *.uproject) ;;
+    *) fail "Not a .uproject file: $1" ;;
+  esac
+  echo "$(cd -P "$(dirname "$1")" && pwd)/$(basename "$1")"
+}
+
+# Comma-separated names of the plugins the kit's own project enables
+kit_plugins() {
+  python3 -c 'import json, sys; print(",".join(p["Name"] for p in json.load(open(sys.argv[1]))["Plugins"] if p.get("Enabled")))' "$PROJECT_FILE"
 }
 
 print_shader_banner() {
@@ -74,34 +130,75 @@ print_shader_banner() {
   echo "================================================================="
 }
 
+print_usage() {
+  echo "Usage:"
+  echo "  $0 start [--offscreen] [--port 8000] [--project path/to/Game.uproject] [extra UE args...]"
+  echo "  $0 tools [--port 8000]"
+  echo "  $0 call <tool> ['{\"json\": \"arguments\"}' | @file.json | -] [--port 8000] [--timeout 120] [--raw]"
+  echo "  $0 python <file.py> [--port 8000] [--timeout 120] [--raw]"
+  echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json] [--shutdown]"
+  echo "  $0 fal --mode mesh|skybox --prompt \"...\" [--local-file model.glb] [--save-map /Game/Maps/...]"
+  echo "  $0 play [/Game/Maps/PortalCanyon] [extra UE args...]"
+  echo "  $0 editor [/Game/Maps/PortalCanyon] [extra UE args...]"
+  echo "  $0 package-web [output_dir] [--project path/to/Game.uproject] [--config Shipping] [--no-brotli] [--skip-build] [--skip-cook] [extra UAT args...]"
+}
+
 CMD="${1:-start}"
 shift || true
 
 case "$CMD" in
   start)
     PORT="8000"
-    RHI_FLAG="-nullrhi"
+    RHI_FLAGS=(-nullrhi)
+    GAME_PROJECT=""
+    PLUGIN_ARGS=()
     EXTRA_ARGS=()
     while [ $# -gt 0 ]; do
       case "$1" in
-        --offscreen) RHI_FLAG="-RenderOffscreen"; shift ;;
-        --port) PORT="$2"; shift 2 ;;
+        # A commandlet has no renderer, and cannot compile shaders, without -AllowCommandletRendering
+        --offscreen) RHI_FLAGS=(-RenderOffscreen -AllowCommandletRendering); shift ;;
+        --port|--project)
+          [ $# -ge 2 ] || fail "$1 needs a value"
+          if [ "$1" = "--port" ]; then PORT="$2"; else GAME_PROJECT="$2"; fi
+          shift 2 ;;
+        --port=*) PORT="${1#*=}"; shift ;;
+        --project=*) GAME_PROJECT="${1#*=}"; shift ;;
         *) EXTRA_ARGS+=("$1"); shift ;;
       esac
     done
 
-    BIN="$(find_editor_bin)" || {
-      echo "ERROR: No compiled HeadlessAIEditor / UnrealEditor binary found."
-      echo "Run ./scripts/setup-mac-slim.sh && ./scripts/build-mac-slim.sh first."
-      exit 1
-    }
+    [[ "$PORT" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$PORT" -le 65535 ] || fail "--port must be a number from 1 to 65535, not '$PORT'"
 
-    exec "$BIN" "$PROJECT_FILE" \
+    BIN="$(find_editor_bin)" || no_editor "No compiled HeadlessAIEditor / UnrealEditor binary found."
+
+    if [ -n "$GAME_PROJECT" ] && [ ! "$GAME_PROJECT" -ef "$PROJECT_FILE" ]; then
+      # Any other project: this binary already holds the plugin, so nothing is copied into the project
+      PROJECT_FILE_TO_OPEN="$(resolve_project "$GAME_PROJECT")"
+      ENABLE_PLUGINS="$(kit_plugins)"
+      PLUGIN_ARGS=("-PLUGIN=$KIT_PLUGIN" "-EnablePlugins=$ENABLE_PLUGINS")
+      use_project_caches "$PROJECT_FILE_TO_OPEN"
+    else
+      PROJECT_FILE_TO_OPEN="$PROJECT_FILE"
+      use_kit_caches
+    fi
+
+    # The editor only finds out that the port is taken after it has booted
+    if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then
+      fail "Port $PORT is already in use. Stop that daemon (./scripts/ue-mcpd call headless_shutdown --port $PORT) or pass another --port."
+    fi
+
+    echo "Opening $PROJECT_FILE_TO_OPEN"
+    # -notraceserver: do not leave UnrealTraceServer running and listening on every network interface
+    exec "$BIN" "$PROJECT_FILE_TO_OPEN" \
       -run=McpDaemon \
-      "$RHI_FLAG" \
-      -unattended -nop4 -nosplash -nosound -stdout -FullStdOutLogOutput \
+      "${RHI_FLAGS[@]}" \
+      -unattended -nop4 -nosplash -nosound -notraceserver -stdout -FullStdOutLogOutput \
       "-Port=$PORT" \
+      ${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"} \
       ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+    ;;
+  tools|call|python)
+    exec python3 "$ROOT_DIR/scripts/mcp_client.py" "$CMD" "$@"
     ;;
   demo)
     python3 "$ROOT_DIR/demos/mcp_smoke_test.py" "$@"
@@ -112,10 +209,8 @@ case "$CMD" in
   play)
     MAP="${1:-/Game/Maps/PortalCanyon}"
     shift || true
-    BIN="$(find_gui_bin)" || {
-      echo "ERROR: No compiled HeadlessAIEditor.app binary found."
-      exit 1
-    }
+    BIN="$(find_gui_bin)" || no_editor "No compiled HeadlessAIEditor.app binary found."
+    use_kit_caches
     print_shader_banner "$MAP"
     exec "$BIN" "$PROJECT_FILE" "$MAP" \
       -game -windowed -ResX=1440 -ResY=900 -ExecCmds="DisableAllScreenMessages" "$@"
@@ -123,41 +218,89 @@ case "$CMD" in
   editor)
     MAP="${1:-/Game/Maps/PortalCanyon}"
     shift || true
-    BIN="$(find_gui_bin)" || {
-      echo "ERROR: No compiled HeadlessAIEditor.app binary found."
-      exit 1
-    }
+    BIN="$(find_gui_bin)" || no_editor "No compiled HeadlessAIEditor.app binary found."
+    use_kit_caches
     print_shader_banner "$MAP"
     exec "$BIN" "$PROJECT_FILE" "$MAP" "$@"
     ;;
   package-web)
-    STAGE_DIR="${1:-$ROOT_DIR/HeadlessDemo/Saved/StagedBuilds/Wasm}"
-    shift || true
+    GAME_PROJECT="$PROJECT_FILE"
+    OUT_DIR=""
+    CONFIG="Shipping"
+    BROTLI_ARGS=()
+    DO_BUILD=1
+    DO_COOK=1
+    EXTRA_ARGS=()
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --project|--config)
+          [ $# -ge 2 ] || fail "$1 needs a value"
+          if [ "$1" = "--project" ]; then GAME_PROJECT="$2"; else CONFIG="$2"; fi
+          shift 2 ;;
+        --project=*) GAME_PROJECT="${1#*=}"; shift ;;
+        --config=*) CONFIG="${1#*=}"; shift ;;
+        # The compressed copies take minutes. Leave them out while trying things, keep them for a release.
+        --no-brotli) BROTLI_ARGS=(-WasmNoBrotli); shift ;;
+        --skip-build) DO_BUILD=0; shift ;;
+        --skip-cook) DO_COOK=0; shift ;;
+        -*) EXTRA_ARGS+=("$1"); shift ;;
+        *) [ -z "$OUT_DIR" ] || fail "One output folder, please: '$OUT_DIR' or '$1'"; OUT_DIR="$1"; shift ;;
+      esac
+    done
+    case "$CONFIG" in Development|Test|Shipping) ;; *) fail "--config must be Development, Test or Shipping, not '$CONFIG'" ;; esac
+
     EMSDK_DIR="${WASM_EMSDK_ROOT:-${EMSDK:-}}"
     if [ -z "$EMSDK_DIR" ]; then
-      echo "ERROR: Emscripten 6.0.10 is required for UE 5.9 Wasm/WebGPU packaging."
-      echo "Install emsdk 6.0.10 and export WASM_EMSDK_ROOT=/path/to/emsdk (see Engine/Platforms/Wasm/Docs/GettingStarted.md)."
+      echo "ERROR: Emscripten 6.0.10 is required for UE 5.9 Wasm/WebGPU packaging." >&2
+      echo "Install emsdk 6.0.10 and export WASM_EMSDK_ROOT=/path/to/emsdk (see Engine/Platforms/Wasm/Docs/GettingStarted.md)." >&2
       exit 1
     fi
-    UE_REAL_DIR="$(cd -P "$UE_DIR" && pwd)"
-    echo "Packaging $PROJECT_FILE for UE 5.9 Web (WebAssembly + WebGPU) -> $STAGE_DIR ..."
+    export WASM_EMSDK_ROOT="$EMSDK_DIR"
+
+    GAME_PROJECT="$(resolve_project "$GAME_PROJECT")"
+    GAME_NAME="$(basename "$GAME_PROJECT" .uproject)"
+    OUT_DIR="${OUT_DIR:-$(dirname "$GAME_PROJECT")/Saved/StagedBuilds}"
+    UE_REAL_DIR="$(cd -P "$UE_DIR" && pwd)" || fail "No engine at $UE_DIR. Is the external drive connected?"
+    PLUGIN_ARGS=()
+    if [ "$GAME_PROJECT" -ef "$PROJECT_FILE" ]; then
+      use_kit_caches
+    else
+      PLUGIN_ARGS=("-PLUGIN=$KIT_PLUGIN" "-EnablePlugins=$(kit_plugins)")
+      use_project_caches "$GAME_PROJECT"
+    fi
+
+    # In three steps, because RunUAT would cook with the full UnrealEditor, and this kit never builds that one
+    if [ "$DO_BUILD" = 1 ]; then
+      echo "1/3 Compiling $GAME_NAME for the web ($CONFIG) ..."
+      "$UE_REAL_DIR/Engine/Build/BatchFiles/Mac/Build.sh" "$GAME_NAME" Wasm "$CONFIG" \
+        -Project="$GAME_PROJECT" -MaxParallelActions="${MAX_PARALLEL:-4}" -NoUBA
+    fi
+    if [ "$DO_COOK" = 1 ]; then
+      BIN="$(find_editor_bin)" || no_editor "No compiled HeadlessAIEditor / UnrealEditor binary found."
+      echo "2/3 Cooking its content with the headless editor ..."
+      # The exit code also counts startup errors that have nothing to do with the cook, so read the cook's own result
+      COOK_LOG="$(mktemp "${TMPDIR:-/tmp}/ue-cook.XXXXXX")"
+      "$BIN" "$GAME_PROJECT" -run=Cook -TargetPlatform=Wasm -unversioned -iterate -nullrhi -unattended -nop4 \
+        -nosplash -nosound -nopause -notraceserver -stdout -FullStdOutLogOutput -SkipZenStore \
+        ${PLUGIN_ARGS[@]+"${PLUGIN_ARGS[@]}"} > "$COOK_LOG" 2>&1 || true
+      if ! grep -q "CookCommandlet_0 finished execution (result 0)" "$COOK_LOG" || grep -qE "(LogCook|LogShaderCompilers|LogMaterial|LogSavePackage): Error|Failed to compile Material" "$COOK_LOG"; then
+        grep -E "Error" "$COOK_LOG" | head -20 >&2 || true
+        fail "The cook failed. Its full log is $COOK_LOG"
+      fi
+      rm -f "$COOK_LOG"
+    fi
+    echo "3/3 Packaging into $OUT_DIR ..."
     exec "$UE_REAL_DIR/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun \
-      -project="$PROJECT_FILE" \
-      -platform=Wasm \
-      -clientconfig=Development \
-      -build -cook -stage -pak -archive \
-      -archivedirectory="$STAGE_DIR" \
-      -unattended -nop4 -NoUBA \
-      "$@"
+      -project="$GAME_PROJECT" -platform=Wasm -clientconfig="$CONFIG" \
+      -skipbuild -skipcook -stage -pak -iostore -package -archive -archivedirectory="$OUT_DIR" \
+      -nocompileeditor -unattended -utf8output -nop4 -NoUBA \
+      ${BROTLI_ARGS[@]+"${BROTLI_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+    ;;
+  help|-h|--help)
+    print_usage
     ;;
   *)
-    echo "Usage:"
-    echo "  $0 start [--offscreen] [--port 8000] [extra UE args...]"
-    echo "  $0 demo [--url http://127.0.0.1:8000/mcp] [--scene demos/portal-canyon.json] [--shutdown]"
-    echo "  $0 fal --mode mesh|skybox --prompt \"...\" [--local-file model.glb] [--save-map /Game/Maps/...]"
-    echo "  $0 play [/Game/Maps/PortalCanyon] [extra UE args...]"
-    echo "  $0 editor [/Game/Maps/PortalCanyon] [extra UE args...]"
-    echo "  $0 package-web [output_dir] [extra UAT args...]"
+    print_usage >&2
     exit 1
     ;;
 esac

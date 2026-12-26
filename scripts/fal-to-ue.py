@@ -14,67 +14,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+from mcp_client import DEFAULT_TIMEOUT, DEFAULT_URL, McpClient, McpError, result_text
 
-class McpClient:
-    def __init__(self, url: str):
-        self.url = url
-        self.session_id = None
-        self.req_id = 0
-
-    def request(self, method: str, params: dict | None = None) -> dict:
-        self.req_id += 1
-        payload = {"jsonrpc": "2.0", "id": self.req_id, "method": method}
-        if params is not None:
-            payload["params"] = params
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
-
-        req = urllib.request.Request(
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            sid = resp.headers.get("Mcp-Session-Id")
-            if sid:
-                self.session_id = sid
-            body = resp.read().decode("utf-8", errors="replace").strip()
-
-        if body.startswith("data:") or "\ndata:" in body:
-            for line in reversed(body.splitlines()):
-                if line.startswith("data:"):
-                    return json.loads(line[5:].strip())
-        return json.loads(body)
-
-    def notify(self, method: str, params: dict | None = None) -> None:
-        payload = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            payload["params"] = params
-        headers = {
-            "Content-Type": "application/json",
-            "Accept": "application/json, text/event-stream",
-        }
-        if self.session_id:
-            headers["Mcp-Session-Id"] = self.session_id
-        req = urllib.request.Request(
-            self.url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=15):
-            pass
+FAL_JOB_TIMEOUT = 900.0
 
 
 def fal_json_request(url: str, fal_key: str, body: dict | None = None, method: str = "POST") -> dict:
@@ -125,7 +75,10 @@ def run_fal_generation(model: str, payload: dict, fal_key: str, out_dir: Path, s
         result = queued
     else:
         print(f"[fal.ai] Queued request_id={queued.get('request_id')} — polling status...")
+        deadline = time.monotonic() + FAL_JOB_TIMEOUT
         while True:
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"fal.ai job {queued.get('request_id')} did not finish within {FAL_JOB_TIMEOUT:g} s")
             st = fal_json_request(status_url, fal_key, method="GET")
             state = st.get("status", "UNKNOWN")
             if state == "COMPLETED":
@@ -143,8 +96,21 @@ def run_fal_generation(model: str, payload: dict, fal_key: str, out_dir: Path, s
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{stem}{ext}"
     print(f"[fal.ai] Downloading {media_url} -> {out_path} ...")
-    urllib.request.urlretrieve(media_url, out_path)
+    with urllib.request.urlopen(media_url, timeout=120) as resp, open(out_path, "wb") as out_file:
+        shutil.copyfileobj(resp, out_file)
     return out_path
+
+
+def mesh_payload(model: str, image_url: str, textured: bool) -> dict:
+    """fal's image-to-3D endpoints do not agree on the name of the image field."""
+    if "rodin" in model:
+        return {"input_image_urls": [image_url]}
+    if "hunyuan3d" in model:
+        payload = {"input_image_url": image_url}
+        if textured:
+            payload["textured_mesh"] = True
+        return payload
+    return {"image_url": image_url}
 
 
 def parse_vec3(raw: str) -> list[float]:
@@ -159,12 +125,14 @@ def main() -> int:
     parser.add_argument("--mode", choices=["mesh", "skybox", "texture"], default="mesh", help="Asset pipeline mode")
     parser.add_argument("--prompt", default="", help="Text prompt for fal.ai generation")
     parser.add_argument("--image-url", default="", help="Optional input image URL for image-to-3D fal models (e.g. fal-ai/hunyuan3d/v2)")
-    parser.add_argument("--model", default="", help="Override fal.ai endpoint (defaults: fal-ai/trellis for mesh, fal-ai/flux/schnell for image/skybox)")
+    parser.add_argument("--model", default="", help="Override fal.ai endpoint (defaults: fal-ai/hunyuan3d/v2 for mesh, fal-ai/flux/schnell for texture/skybox)")
+    parser.add_argument("--textured", action="store_true", help="Ask Hunyuan3D for a textured mesh (fal.ai charges 3x; without it the mesh is plain white)")
     parser.add_argument("--local-file", default="", help="Skip fal.ai API and import a local .glb/.png directly (great for offline/CI verification)")
     parser.add_argument("--name", default="FalAsset", help="UE asset name & actor label")
     parser.add_argument("--dest", default="/Game/Generated/Fal", help="Destination UE Content folder")
-    parser.add_argument("--url", default="http://127.0.0.1:8000/mcp", help="Live ue5-headless-mcp endpoint URL")
-    parser.add_argument("--location", type=parse_vec3, default=[0.0, 0.0, 80.0], help="Spawn location x,y,z")
+    parser.add_argument("--url", default=DEFAULT_URL, help="Live ue5-headless-mcp endpoint URL")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="Seconds to wait for the editor to import the asset")
+    parser.add_argument("--location", type=parse_vec3, default=[0.0, 0.0, 80.0], help="Spawn location x,y,z (write --location=-100,0,0 when the first number is negative)")
     parser.add_argument("--rotation", type=parse_vec3, default=[0.0, 0.0, 0.0], help="Spawn rotation pitch,yaw,roll")
     parser.add_argument("--scale", type=parse_vec3, default=[1.0, 1.0, 1.0], help="Spawn scale x,y,z")
     parser.add_argument("--import-scale", type=float, default=1.0, help="GLB uniform import scale multiplier")
@@ -173,6 +141,12 @@ def main() -> int:
 
     root_dir = Path(__file__).resolve().parent.parent
     out_dir = root_dir / "HeadlessDemo" / "Saved" / "FalAssets"
+    file_stem = re.sub(r"[^A-Za-z0-9_-]", "_", args.name)
+
+    # Connect first: a generation should not be paid for when there is no editor to import it
+    print(f"[MCP] Connecting to {args.url} ...")
+    client = McpClient(args.url, args.timeout)
+    client.initialize("fal-to-ue5-headless")
 
     if args.local_file:
         asset_file = Path(args.local_file).resolve()
@@ -188,8 +162,8 @@ def main() -> int:
         if args.mode == "mesh":
             if args.image_url:
                 model = args.model or "fal-ai/hunyuan3d/v2"
-                payload = {"input_image_url": args.image_url}
-                asset_file = run_fal_generation(model, payload, fal_key, out_dir, args.name, (".glb",))
+                payload = mesh_payload(model, args.image_url, args.textured)
+                asset_file = run_fal_generation(model, payload, fal_key, out_dir, file_stem, (".glb",))
             else:
                 if not args.prompt:
                     print("ERROR: Provide --prompt or --image-url for mesh generation.", file=sys.stderr)
@@ -197,13 +171,13 @@ def main() -> int:
                 # Two-step text -> clean studio reference PNG (Flux) -> 3D GLB (Hunyuan3D v2)
                 img_model = "fal-ai/flux/schnell"
                 img_prompt = f"{args.prompt}, isolated 3D game asset centered on neutral studio background, clean silhouette, high detail"
-                img_path = run_fal_generation(img_model, {"prompt": img_prompt, "image_size": "square_hd"}, fal_key, out_dir, f"{args.name}_ref", (".png", ".jpg", ".jpeg"))
+                img_path = run_fal_generation(img_model, {"prompt": img_prompt, "image_size": "square_hd"}, fal_key, out_dir, f"{file_stem}_ref", (".png", ".jpg", ".jpeg"))
                 # Re-read image URL directly via fal data URI for zero extra upload dependency
                 import base64
                 b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
                 mime = "image/jpeg" if img_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
                 mesh_model = args.model or "fal-ai/hunyuan3d/v2"
-                asset_file = run_fal_generation(mesh_model, {"input_image_url": f"data:{mime};base64,{b64}"}, fal_key, out_dir, args.name, (".glb",))
+                asset_file = run_fal_generation(mesh_model, mesh_payload(mesh_model, f"data:{mime};base64,{b64}", args.textured), fal_key, out_dir, file_stem, (".glb",))
         else:
             if not args.prompt:
                 print("ERROR: Provide --prompt for skybox/texture generation.", file=sys.stderr)
@@ -218,19 +192,7 @@ def main() -> int:
                 "prompt": prompt,
                 "image_size": {"width": 2048, "height": 1024} if args.mode == "skybox" else "square_hd",
             }
-            asset_file = run_fal_generation(model, payload, fal_key, out_dir, args.name, (".png", ".jpg", ".jpeg"))
-
-    print(f"[MCP] Connecting to {args.url} ...")
-    client = McpClient(args.url)
-    client.request(
-        "initialize",
-        {
-            "protocolVersion": "2025-06-18",
-            "capabilities": {},
-            "clientInfo": {"name": "fal-to-ue5-headless", "version": "0.1.0"},
-        },
-    )
-    client.notify("notifications/initialized")
+            asset_file = run_fal_generation(model, payload, fal_key, out_dir, file_stem, (".png", ".jpg", ".jpeg"))
 
     import_args = {
         "file_path": str(asset_file),
@@ -249,17 +211,22 @@ def main() -> int:
         import_args["spawn_label"] = args.name
 
     print(f"[MCP] Calling headless_import_asset for {asset_file.name} ...")
-    imp_resp = client.request("tools/call", {"name": "headless_import_asset", "arguments": import_args})
-    imp_text = imp_resp.get("result", {}).get("content", [{}])[0].get("text", json.dumps(imp_resp))
-    print("[MCP] Import result:", imp_text)
+    print("[MCP] Import result:", result_text(client.call_tool("headless_import_asset", import_args)))
 
     if args.save_map:
         print(f"[MCP] Saving level to {args.save_map} ...")
-        save_resp = client.request("tools/call", {"name": "headless_save_map", "arguments": {"map_path": args.save_map}})
-        print("[MCP] Save result:", save_resp.get("result", {}).get("content", [{}])[0].get("text", save_resp))
+        print("[MCP] Save result:", result_text(client.call_tool("headless_save_map", {"map_path": args.save_map})))
 
+    client.close()
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except urllib.error.HTTPError as err:
+        print(f"ERROR: fal.ai answered HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:600]}", file=sys.stderr)
+        sys.exit(1)
+    except (McpError, RuntimeError, OSError, ValueError) as err:
+        print(f"ERROR: {err}", file=sys.stderr)
+        sys.exit(1)

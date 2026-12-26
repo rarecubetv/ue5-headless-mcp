@@ -82,9 +82,15 @@ namespace UE::UnrealHeadlessMCP
 			const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
 			if (Parent->TryGetArrayField(FieldName, Arr) && Arr && Arr->Num() >= 3)
 			{
-				OutVec.X = (*Arr)[0]->AsNumber();
-				OutVec.Y = (*Arr)[1]->AsNumber();
-				OutVec.Z = (*Arr)[2]->AsNumber();
+				double V[3] = { 0.0, 0.0, 0.0 };
+				for (int32 i = 0; i < 3; ++i)
+				{
+					if (!(*Arr)[i].IsValid() || !(*Arr)[i]->TryGetNumber(V[i]))
+					{
+						return false;
+					}
+				}
+				OutVec = FVector(V[0], V[1], V[2]);
 				return true;
 			}
 			return false;
@@ -123,6 +129,59 @@ namespace UE::UnrealHeadlessMCP
 			if (Lower == TEXT("cone"))     return TEXT("/Engine/BasicShapes/Cone.Cone");
 			if (Lower == TEXT("plane"))    return TEXT("/Engine/BasicShapes/Plane.Plane");
 			return TEXT("/Engine/BasicShapes/Cube.Cube");
+		}
+
+		// Turns a map package path into a filename. Checked first, because the conversion alone would follow ".." out of the project.
+		bool ResolveMapFilename(const FString& MapPath, FString& OutFilename, FString& OutError)
+		{
+			FText Reason;
+			if (!FPackageName::IsValidLongPackageName(MapPath, /*bIncludeReadOnlyRoots=*/false, &Reason))
+			{
+				OutError = FString::Printf(TEXT("Invalid map path '%s': %s"), *MapPath, *Reason.ToString());
+				return false;
+			}
+			if (!FPackageName::TryConvertLongPackageNameToFilename(MapPath, OutFilename, FPackageName::GetMapPackageExtension()))
+			{
+				OutError = FString::Printf(TEXT("Invalid map path: %s"), *MapPath);
+				return false;
+			}
+			return true;
+		}
+
+		// Documents one more property of a tool's input schema
+		void AddSchemaProperty(FJsonDomBuilder::FObject& Props, const TCHAR* Name, const TCHAR* Type, const TCHAR* Description)
+		{
+			FJsonDomBuilder::FObject Prop;
+			Prop.Set(TEXT("type"), Type);
+			Prop.Set(TEXT("description"), Description);
+			Props.Set(Name, Prop);
+		}
+
+		// Same for a list. Strict MCP clients refuse an array that does not say what its items are.
+		void AddSchemaArray(FJsonDomBuilder::FObject& Props, const TCHAR* Name, const TCHAR* ItemType, const TCHAR* Description)
+		{
+			FJsonDomBuilder::FObject Items;
+			Items.Set(TEXT("type"), ItemType);
+			FJsonDomBuilder::FObject Prop;
+			Prop.Set(TEXT("type"), TEXT("array"));
+			Prop.Set(TEXT("items"), Items);
+			Prop.Set(TEXT("description"), Description);
+			Props.Set(Name, Prop);
+		}
+
+		void AddTransformProperties(FJsonDomBuilder::FObject& Props)
+		{
+			AddSchemaArray(Props, TEXT("location"), TEXT("number"), TEXT("[x, y, z] in cm."));
+			AddSchemaArray(Props, TEXT("rotation"), TEXT("number"), TEXT("[pitch, yaw, roll] in degrees."));
+			AddSchemaArray(Props, TEXT("scale"), TEXT("number"), TEXT("[x, y, z] scale."));
+			AddSchemaArray(Props, TEXT("tags"), TEXT("string"), TEXT("Actor tags; replaces the tags it has."));
+		}
+
+		FJsonDomBuilder::FArray RequiredField(const TCHAR* Name)
+		{
+			FJsonDomBuilder::FArray Required;
+			Required.Add(Name);
+			return Required;
 		}
 
 		TArray<TSharedPtr<FJsonValue>> MakeVectorJson(const FVector& V)
@@ -292,7 +351,13 @@ namespace UE::UnrealHeadlessMCP
 					OutWarning = Imp.Error;
 					return nullptr;
 				}
-				return LoadObject<UStaticMesh>(nullptr, *Imp.AssetPath);
+				OutWarning = Imp.Warning;
+				UStaticMesh* Imported = LoadObject<UStaticMesh>(nullptr, *Imp.AssetPath);
+				if (!Imported)
+				{
+					OutWarning = FString::Printf(TEXT("%s was not imported as a StaticMesh"), *SourceFile);
+				}
+				return Imported;
 			}
 
 			FString ShapeOrMesh = TEXT("Cube");
@@ -504,18 +569,18 @@ namespace UE::UnrealHeadlessMCP
 
 				FJsonDomBuilder::FObject GameModeProp;
 				GameModeProp.Set(TEXT("type"), TEXT("string"));
-				GameModeProp.Set(TEXT("description"), TEXT("Optional GameMode class path (e.g. /Script/HeadlessDemo.HeadlessTopDownGameMode)."));
+				GameModeProp.Set(TEXT("description"), TEXT("Optional GameMode class path (e.g. /Script/HeadlessDemo.HeadlessDemoGameMode)."));
 				Props.Set(TEXT("game_mode"), GameModeProp);
 
-				FJsonDomBuilder::FObject ActorsProp;
-				ActorsProp.Set(TEXT("type"), TEXT("array"));
-				ActorsProp.Set(TEXT("description"), TEXT("Mesh/primitive/GLB actors: {label, shape_or_mesh|source_file, location, rotation, scale, color, emissive, metallic, roughness, collision, tags}"));
-				Props.Set(TEXT("actors"), ActorsProp);
-
-				FJsonDomBuilder::FObject LightsProp;
-				LightsProp.Set(TEXT("type"), TEXT("array"));
-				LightsProp.Set(TEXT("description"), TEXT("Lights: {label, type:'Directional'|'Point'|'Spot', location, rotation, intensity, color, attenuation_radius, atmosphere_sun}"));
-				Props.Set(TEXT("lights"), LightsProp);
+				AddSchemaArray(Props, TEXT("actors"), TEXT("object"), TEXT("Mesh/primitive/GLB actors: {label, shape_or_mesh|source_file, location, rotation, scale, color, emissive, metallic, roughness, noise_strength, texture, collision, tags}"));
+				AddSchemaArray(Props, TEXT("lights"), TEXT("object"), TEXT("Lights: {label, type:'Directional'|'Point'|'Spot', location, rotation, intensity, color, attenuation_radius, atmosphere_sun}"));
+				AddSchemaProperty(Props, TEXT("player_start"), TEXT("object"), TEXT("Optional PlayerStart: {location, rotation}"));
+				AddSchemaProperty(Props, TEXT("sky_atmosphere"), TEXT("boolean"), TEXT("If true, adds a SkyAtmosphere."));
+				AddSchemaProperty(Props, TEXT("sky_light"), TEXT("object"), TEXT("Optional SkyLight: {intensity, color, realtime_capture}"));
+				AddSchemaProperty(Props, TEXT("fog"), TEXT("object"), TEXT("Optional height fog: {density, color, height_falloff, volumetric}"));
+				AddSchemaProperty(Props, TEXT("post_process"), TEXT("object"), TEXT("Optional Lumen post process: {bloom_intensity, saturation, contrast, vignette, exposure_bias}"));
+				AddSchemaProperty(Props, TEXT("skybox_file"), TEXT("string"), TEXT("Optional local equirectangular .png/.jpg to apply as a skybox."));
+				AddSchemaProperty(Props, TEXT("rebuild_assets"), TEXT("boolean"), TEXT("If true, regenerates the kit's procedural meshes and master material instead of reusing the saved ones."));
 
 				FJsonDomBuilder::FObject SaveProp;
 				SaveProp.Set(TEXT("type"), TEXT("string"));
@@ -588,6 +653,14 @@ namespace UE::UnrealHeadlessMCP
 					}
 				}
 
+				for (const TCHAR* ListField : { TEXT("actors"), TEXT("lights") })
+				{
+					if (Params->HasField(ListField) && !Params->HasTypedField<EJson::Array>(ListField))
+					{
+						Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("'%s' must be a JSON array and was ignored."), ListField)));
+					}
+				}
+
 				const TArray<TSharedPtr<FJsonValue>>* ActorsArr = nullptr;
 				if (Params->TryGetArrayField(TEXT("actors"), ActorsArr) && ActorsArr)
 				{
@@ -601,12 +674,12 @@ namespace UE::UnrealHeadlessMCP
 
 						FString MeshWarn;
 						UStaticMesh* StaticMesh = ResolveMeshFromSpec(Spec, bRebuildAssets, MeshWarn);
+						if (!MeshWarn.IsEmpty())
+						{
+							Warnings.Add(MakeShared<FJsonValueString>(MeshWarn));
+						}
 						if (!StaticMesh)
 						{
-							if (!MeshWarn.IsEmpty())
-							{
-								Warnings.Add(MakeShared<FJsonValueString>(MeshWarn));
-							}
 							continue;
 						}
 
@@ -883,14 +956,22 @@ namespace UE::UnrealHeadlessMCP
 				if (Params->TryGetStringField(TEXT("save_map"), SaveMapPath) && !SaveMapPath.IsEmpty())
 				{
 					FString Filename;
-					if (FPackageName::TryConvertLongPackageNameToFilename(SaveMapPath, Filename, FPackageName::GetMapPackageExtension()))
+					FString SaveErr;
+					if (ResolveMapFilename(SaveMapPath, Filename, SaveErr))
 					{
 						bSaved = FEditorFileUtils::SaveLevel(World->PersistentLevel, Filename);
-						SavedPath = Filename;
+						if (bSaved)
+						{
+							SavedPath = Filename;
+						}
+						else
+						{
+							SaveErr = FString::Printf(TEXT("Could not save the level to %s"), *Filename);
+						}
 					}
-					else
+					if (!SaveErr.IsEmpty())
 					{
-						Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("Invalid save_map package path: %s"), *SaveMapPath)));
+						Warnings.Add(MakeShared<FJsonValueString>(SaveErr));
 					}
 				}
 
@@ -958,9 +1039,13 @@ namespace UE::UnrealHeadlessMCP
 				SkyProp.Set(TEXT("description"), TEXT("If true and importing an image, applies it as an unlit 360-deg skybox sphere in the active world."));
 				Props.Set(TEXT("apply_as_skybox"), SkyProp);
 
+				AddSchemaProperty(Props, TEXT("exposure"), TEXT("number"), TEXT("Skybox brightness multiplier (default: 1.0)."));
+				AddTransformProperties(Props);
+
 				FJsonDomBuilder::FObject Schema;
 				Schema.Set(TEXT("type"), TEXT("object"));
 				Schema.Set(TEXT("properties"), Props);
+				Schema.Set(TEXT("required"), RequiredField(TEXT("file_path")));
 				return Schema.AsJsonObject().ToSharedPtr();
 			}
 
@@ -1010,6 +1095,10 @@ namespace UE::UnrealHeadlessMCP
 				{
 					Out->SetNumberField(TEXT("vertices"), Imp.VertexCount);
 					Out->SetNumberField(TEXT("triangles"), Imp.TriangleCount);
+				}
+				if (!Imp.Warning.IsEmpty())
+				{
+					Out->SetStringField(TEXT("warning"), Imp.Warning);
 				}
 
 				UWorld* World = GetActiveEditorWorld();
@@ -1103,9 +1192,19 @@ namespace UE::UnrealHeadlessMCP
 				SrcProp.Set(TEXT("description"), TEXT("Optional local .glb file path to auto-import and assign."));
 				Props.Set(TEXT("source_file"), SrcProp);
 
+				AddTransformProperties(Props);
+				AddSchemaArray(Props, TEXT("color"), TEXT("number"), TEXT("Base color as linear [r, g, b]."));
+				AddSchemaArray(Props, TEXT("emissive"), TEXT("number"), TEXT("Emissive color as linear [r, g, b]; above 1 glows."));
+				AddSchemaProperty(Props, TEXT("metallic"), TEXT("number"), TEXT("0 to 1."));
+				AddSchemaProperty(Props, TEXT("roughness"), TEXT("number"), TEXT("0 to 1."));
+				AddSchemaProperty(Props, TEXT("noise_strength"), TEXT("number"), TEXT("Strength of the procedural surface noise (not used with a texture)."));
+				AddSchemaProperty(Props, TEXT("texture"), TEXT("string"), TEXT("Optional /Game/... Texture2D path used as base color."));
+				AddSchemaProperty(Props, TEXT("collision"), TEXT("boolean"), TEXT("Block everything (true, default for new actors) or no collision."));
+
 				FJsonDomBuilder::FObject Schema;
 				Schema.Set(TEXT("type"), TEXT("object"));
 				Schema.Set(TEXT("properties"), Props);
+				Schema.Set(TEXT("required"), RequiredField(TEXT("label")));
 				return Schema.AsJsonObject().ToSharedPtr();
 			}
 
@@ -1193,6 +1292,17 @@ namespace UE::UnrealHeadlessMCP
 
 					ApplySurfaceMaterial(MeshActor, Comp, Params);
 				}
+				else
+				{
+					for (const TCHAR* MeshField : { TEXT("shape_or_mesh"), TEXT("source_file"), TEXT("collision"), TEXT("color"), TEXT("emissive"), TEXT("metallic"), TEXT("roughness"), TEXT("noise_strength"), TEXT("texture") })
+					{
+						if (Params->HasField(MeshField))
+						{
+							MeshWarn = FString::Printf(TEXT("'%s' is a %s, not a StaticMeshActor: mesh, material and collision fields were ignored."), *Label, *Existing->GetClass()->GetName());
+							break;
+						}
+					}
+				}
 
 				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
 				Out->SetStringField(TEXT("action"), bCreated ? TEXT("created") : TEXT("updated"));
@@ -1229,6 +1339,7 @@ namespace UE::UnrealHeadlessMCP
 				FJsonDomBuilder::FObject Schema;
 				Schema.Set(TEXT("type"), TEXT("object"));
 				Schema.Set(TEXT("properties"), Props);
+				Schema.Set(TEXT("required"), RequiredField(TEXT("label")));
 				return Schema.AsJsonObject().ToSharedPtr();
 			}
 
@@ -1264,7 +1375,7 @@ namespace UE::UnrealHeadlessMCP
 
 			virtual FString GetDescription() const override
 			{
-				return TEXT("Sets the active level's WorldSettings DefaultGameMode override (e.g. /Script/HeadlessDemo.HeadlessTopDownGameMode).");
+				return TEXT("Sets the active level's WorldSettings DefaultGameMode override (e.g. /Script/HeadlessDemo.HeadlessDemoGameMode).");
 			}
 
 			virtual TSharedPtr<FJsonObject> GetInputJsonSchema() const override
@@ -1278,6 +1389,7 @@ namespace UE::UnrealHeadlessMCP
 				FJsonDomBuilder::FObject Schema;
 				Schema.Set(TEXT("type"), TEXT("object"));
 				Schema.Set(TEXT("properties"), Props);
+				Schema.Set(TEXT("required"), RequiredField(TEXT("game_mode")));
 				return Schema.AsJsonObject().ToSharedPtr();
 			}
 
@@ -1326,6 +1438,7 @@ namespace UE::UnrealHeadlessMCP
 				FJsonDomBuilder::FObject Schema;
 				Schema.Set(TEXT("type"), TEXT("object"));
 				Schema.Set(TEXT("properties"), Props);
+				Schema.Set(TEXT("required"), RequiredField(TEXT("map_path")));
 				return Schema.AsJsonObject().ToSharedPtr();
 			}
 
@@ -1339,14 +1452,19 @@ namespace UE::UnrealHeadlessMCP
 				}
 
 				FString Filename;
-				if (!FPackageName::TryConvertLongPackageNameToFilename(MapPath, Filename, FPackageName::GetMapPackageExtension()))
+				FString PathErr;
+				if (!ResolveMapFilename(MapPath, Filename, PathErr))
 				{
-					return UE::ModelContextProtocol::MakeErrorResult(FString::Printf(TEXT("Invalid map_path: %s"), *MapPath));
+					return UE::ModelContextProtocol::MakeErrorResult(PathErr);
 				}
 
-				const bool bSaved = FEditorFileUtils::SaveLevel(World->PersistentLevel, Filename);
+				if (!FEditorFileUtils::SaveLevel(World->PersistentLevel, Filename))
+				{
+					return UE::ModelContextProtocol::MakeErrorResult(FString::Printf(TEXT("Could not save the level to %s"), *Filename));
+				}
+
 				TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
-				Out->SetBoolField(TEXT("saved"), bSaved);
+				Out->SetBoolField(TEXT("saved"), true);
 				Out->SetStringField(TEXT("map_path"), MapPath);
 				Out->SetStringField(TEXT("saved_path"), Filename);
 				return UE::ModelContextProtocol::MakeTextResult(SerializeJson(Out));

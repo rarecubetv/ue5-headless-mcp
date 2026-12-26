@@ -17,6 +17,8 @@ namespace UE::UnrealHeadlessMCP
 		int32 VertexCount = 0;
 		int32 TriangleCount = 0;
 		FString Error;
+		/** Set when the asset was imported but something was left out, such as an unreadable embedded texture. */
+		FString Warning;
 	};
 
 	/** Creates (or loads) /Game/Materials/M_HeadlessTexturedPBR for imported .glb / fal.ai textured meshes. */

@@ -66,6 +66,28 @@ namespace UE::UnrealHeadlessMCP
 			return Folder;
 		}
 
+		// Opens the package a new asset is created in. A bad path, or an asset of another class under the
+		// same name, is a fatal error inside CreatePackage / NewObject and would take the daemon down.
+		UPackage* OpenAssetPackage(const FString& PackagePath, const UClass* AssetClass, FString& OutError)
+		{
+			FText Reason;
+			if (!FPackageName::IsValidLongPackageName(PackagePath, /*bIncludeReadOnlyRoots=*/false, &Reason))
+			{
+				OutError = FString::Printf(TEXT("Invalid destination '%s': %s"), *PackagePath, *Reason.ToString());
+				return nullptr;
+			}
+
+			UPackage* Package = CreatePackage(*PackagePath);
+			Package->FullyLoad();
+			const UObject* Existing = FindObject<UObject>(Package, *FPackageName::GetShortName(PackagePath));
+			if (Existing && Existing->GetClass() != AssetClass)
+			{
+				OutError = FString::Printf(TEXT("%s already exists as a %s. Use another asset_name."), *PackagePath, *Existing->GetClass()->GetName());
+				return nullptr;
+			}
+			return Package;
+		}
+
 		bool SavePackageObject(UPackage* Package, UObject* Asset)
 		{
 			if (!Package || !Asset)
@@ -190,8 +212,8 @@ namespace UE::UnrealHeadlessMCP
 
 			const int32 TightStride = CompSize * NumComps;
 			const int32 FinalStride = (BvStride > 0) ? BvStride : TightStride;
-			const int32 TotalOffset = BvOffset + AccByteOffset;
-			const int64 EndOffset = static_cast<int64>(TotalOffset) + static_cast<int64>(FinalStride) * (Count - 1) + TightStride;
+			const int64 TotalOffset = static_cast<int64>(BvOffset) + AccByteOffset;
+			const int64 EndOffset = TotalOffset + static_cast<int64>(FinalStride) * (Count - 1) + TightStride;
 			if (TotalOffset < 0 || EndOffset > BinLen)
 			{
 				return false;
@@ -269,9 +291,13 @@ namespace UE::UnrealHeadlessMCP
 				const TSharedPtr<FJsonObject> BV = (*BufferViews)[BvIdx]->AsObject();
 				int32 Offset = 0;
 				int32 Length = 0;
+				if (!BV.IsValid())
+				{
+					return false;
+				}
 				BV->TryGetNumberField(TEXT("byteOffset"), Offset);
 				BV->TryGetNumberField(TEXT("byteLength"), Length);
-				if (Offset >= 0 && Length > 0 && (Offset + Length) <= BinLen)
+				if (Offset >= 0 && Length > 0 && static_cast<int64>(Offset) + Length <= BinLen)
 				{
 					OutBytes.SetNumUninitialized(Length);
 					FMemory::Memcpy(OutBytes.GetData(), BinData + Offset, Length);
@@ -469,8 +495,11 @@ namespace UE::UnrealHeadlessMCP
 		const FString SafeName = SanitizeAssetName(AssetName, TEXT("T_Generated"));
 		const FString PackagePath = SafeFolder / SafeName;
 
-		UPackage* Package = CreatePackage(*PackagePath);
-		Package->FullyLoad();
+		UPackage* Package = OpenAssetPackage(PackagePath, UTexture2D::StaticClass(), OutError);
+		if (!Package)
+		{
+			return nullptr;
+		}
 
 		UTexture2D* Tex = NewObject<UTexture2D>(Package, *SafeName, RF_Public | RF_Standalone);
 		Tex->SRGB = bSRGB;
@@ -551,14 +580,14 @@ namespace UE::UnrealHeadlessMCP
 		const uint8* BinData = nullptr;
 		int32 BinLen = 0;
 
-		int32 Offset = 12;
+		int64 Offset = 12;
 		while (Offset + 8 <= FileBytes.Num())
 		{
 			uint32 ChunkLen = 0, ChunkType = 0;
 			FMemory::Memcpy(&ChunkLen, FileBytes.GetData() + Offset, 4);
 			FMemory::Memcpy(&ChunkType, FileBytes.GetData() + Offset + 4, 4);
 			Offset += 8;
-			if (Offset + static_cast<int32>(ChunkLen) > FileBytes.Num())
+			if (Offset + ChunkLen > FileBytes.Num())
 			{
 				break;
 			}
@@ -572,7 +601,7 @@ namespace UE::UnrealHeadlessMCP
 				BinData = FileBytes.GetData() + Offset;
 				BinLen = static_cast<int32>(ChunkLen);
 			}
-			Offset += static_cast<int32>(ChunkLen);
+			Offset += ChunkLen;
 		}
 
 		if (JsonText.IsEmpty() || !BinData || BinLen <= 0)
@@ -623,6 +652,13 @@ namespace UE::UnrealHeadlessMCP
 					continue;
 				}
 
+				// Only triangle lists (glTF mode 4, also the default) can be read as triangles below
+				int32 PrimMode = 4;
+				if (Prim->TryGetNumberField(TEXT("mode"), PrimMode) && PrimMode != 4)
+				{
+					continue;
+				}
+
 				int32 PosIdx = -1;
 				if (!(*AttrsObj)->TryGetNumberField(TEXT("POSITION"), PosIdx))
 				{
@@ -669,13 +705,17 @@ namespace UE::UnrealHeadlessMCP
 					FGltfAccessorView IdxView;
 					if (ResolveGltfAccessor(Root, BinData, BinLen, IndicesIdx, IdxView))
 					{
+						const uint32 NumPrimVerts = static_cast<uint32>(PosView.Count);
 						for (int32 t = 0; t + 2 < IdxView.Count; t += 3)
 						{
-							const int32 I0 = BaseVert + static_cast<int32>(ReadScalarIndex(IdxView, t + 0));
-							const int32 I1 = BaseVert + static_cast<int32>(ReadScalarIndex(IdxView, t + 1));
-							const int32 I2 = BaseVert + static_cast<int32>(ReadScalarIndex(IdxView, t + 2));
-							if (I0 < AllPositions.Num() && I1 < AllPositions.Num() && I2 < AllPositions.Num())
+							const uint32 V0 = ReadScalarIndex(IdxView, t + 0);
+							const uint32 V1 = ReadScalarIndex(IdxView, t + 1);
+							const uint32 V2 = ReadScalarIndex(IdxView, t + 2);
+							if (V0 < NumPrimVerts && V1 < NumPrimVerts && V2 < NumPrimVerts)
 							{
+								const int32 I0 = BaseVert + static_cast<int32>(V0);
+								const int32 I1 = BaseVert + static_cast<int32>(V1);
+								const int32 I2 = BaseVert + static_cast<int32>(V2);
 								// Swapping I1/I2 converts glTF CCW right-handed winding to UE CW outward winding
 								// (verified: Cross((Z,X,Y) axis swap preserves det=+1, so RH CCW -> LH CW needs swap)
 								AllTris.Add(FIntVector(I0, I2, I1));
@@ -723,6 +763,13 @@ namespace UE::UnrealHeadlessMCP
 		const FString SafeName = SanitizeAssetName(BaseName, TEXT("SM_Generated"));
 		const FString PackagePath = SafeFolder / SafeName;
 
+		// Check the destination before writing any of the texture and material packages
+		UPackage* Package = OpenAssetPackage(PackagePath, UStaticMesh::StaticClass(), Result.Error);
+		if (!Package)
+		{
+			return Result;
+		}
+
 		// Extract embedded baseColorTexture if present in GLB
 		UMaterialInterface* AssignedMat = GetOrCreateHeadlessPBRMaterial();
 		TArray<uint8> EmbeddedTexBytes;
@@ -733,19 +780,18 @@ namespace UE::UnrealHeadlessMCP
 			{
 				Result.TextureAssetPath = ImportedTex->GetPathName();
 				const FString MatPkgPath = SafeFolder / (TEXT("MI_") + SafeName);
-				UPackage* MatPkg = CreatePackage(*MatPkgPath);
-				MatPkg->FullyLoad();
-				UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(MatPkg, *(TEXT("MI_") + SafeName), RF_Public | RF_Standalone);
-				MIC->SetParentEditorOnly(GetOrCreateTexturedPBRMaterial());
-				MIC->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("BaseColorTexture")), ImportedTex);
-				MIC->PostEditChange();
-				SavePackageObject(MatPkg, MIC);
-				AssignedMat = MIC;
+				if (UPackage* MatPkg = OpenAssetPackage(MatPkgPath, UMaterialInstanceConstant::StaticClass(), TexErr))
+				{
+					UMaterialInstanceConstant* MIC = NewObject<UMaterialInstanceConstant>(MatPkg, *(TEXT("MI_") + SafeName), RF_Public | RF_Standalone);
+					MIC->SetParentEditorOnly(GetOrCreateTexturedPBRMaterial());
+					MIC->SetTextureParameterValueEditorOnly(FMaterialParameterInfo(TEXT("BaseColorTexture")), ImportedTex);
+					MIC->PostEditChange();
+					SavePackageObject(MatPkg, MIC);
+					AssignedMat = MIC;
+				}
 			}
+			Result.Warning = TexErr;
 		}
-
-		UPackage* Package = CreatePackage(*PackagePath);
-		Package->FullyLoad();
 
 		UStaticMesh* StaticMesh = NewObject<UStaticMesh>(Package, *SafeName, RF_Public | RF_Standalone);
 		StaticMesh->GetStaticMaterials().Add(FStaticMaterial(AssignedMat, FName(TEXT("MainMaterial"))));
