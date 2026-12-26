@@ -4,7 +4,7 @@ The shading itself is in Shaders/Pelagic.ush. A material here is a few wires and
 import unreal as ue
 
 ROOT = '/Game/Pelagic'
-VECTORS = 18
+VECTORS = 20
 edit, tools, assets = ue.MaterialEditingLibrary, ue.AssetToolsHelpers.get_asset_tools(), ue.EditorAssetLibrary
 P = ue.MaterialProperty
 F1, F2, F3, F4 = [getattr(ue.CustomMaterialOutputType, 'CMOT_FLOAT%d' % n) for n in (1, 2, 3, 4)]
@@ -58,6 +58,7 @@ class Sheet:
             self.feed('Uv%d' % i, self.node(ue.MaterialExpressionTextureCoordinate, coordinate_index=i))
         self.feed('N', self.node(ue.MaterialExpressionVertexNormalWS))
         self.feed('Tex', self.node(ue.MaterialExpressionTextureObjectParameter, parameter_name='Ripples', sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, texture=ue.load_asset('/Engine/EngineMaterials/DefaultDiffuse')))
+        self.feed('Land', self.node(ue.MaterialExpressionTextureObjectParameter, parameter_name='Land', sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR, texture=ue.load_asset('/Engine/EngineMaterials/DefaultDiffuse')))
         for i in range(instance):
             self.feed('I%d' % i, self.node(ue.MaterialExpressionPerInstanceCustomData, data_index=i))
         return self
@@ -118,7 +119,7 @@ s.out(P.MP_EMISSIVE_COLOR, 'return PlSeaTop(Rel, Uv0, Uv1, Uv2.x, Tex, TexSample
 for prop, value in ((P.MP_ROUGHNESS, 0.12), (P.MP_SPECULAR, 0.25), (P.MP_METALLIC, 0.0), (P.MP_OPACITY, 0.0)):
     edit.connect_material_property(s.node(ue.MaterialExpressionConstant, r=value), '', prop)
 water = s.node(ue.MaterialExpressionSingleLayerWaterMaterialOutput)
-for pin, lines in (('ScatteringCoefficients', 'return PlShallow * PlAbsorb.b * 0.014;'), ('AbsorptionCoefficients', 'return PlAbsorb * 0.01;')):
+for pin, lines in (('ScatteringCoefficients', 'return PlScatter() * 0.01;'), ('AbsorptionCoefficients', 'return PlAbsorb * 0.01;')):
     edit.connect_material_expressions(s.code(lines, F3, []), '', water, pin)
 report.append(s.done())
 
@@ -136,17 +137,17 @@ report.append(s.done())
 
 # ---------------------------------------------------------------- dolphins. Instance: phase, beat, turn, dive, hide + seed, turn as a quaternion
 s = Sheet('M_Dolphin', used_with_instanced_static_meshes=True, **UNLIT).basics(9)
-BODY = 'const float4 Q = float4(I5, I6, I7, I8); const float3 L = float3(Uv1, Uv2.x); const FPlBody B = PlBend(L, PlTurn(float4(-Q.xyz, Q.w), N), float4(I0, I1, I2, I3)); '
+BODY = 'const float4 Q = float4(I5, I6, I7, I8); const float3 L = float3(Uv1, Uv2.x); const FPlBody B = PlBend(L, PlTurn(float4(-Q.xyz, Q.w), N), float4(I0, I1, I2, I3)); const float Big = PlScale(floor(I4)); '
 USES = ['Uv1', 'Uv2', 'N'] + ['I%d' % i for i in range(9)]
-s.out(P.MP_WORLD_POSITION_OFFSET, BODY + 'return PlTurn(Q, B.Position - L) * 100.0;', F3, USES)
-s.pack(BODY + 'const float3 W = PlTurn(Q, B.Normal); ', ['Uv0'] + USES, 'Uv0', 'Uv1', 'float2(Uv2.x, I4)', 'PlOct(W)')
-s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlSkin(floor(Uv2.y), Uv0, float3(Uv1, Uv2.x), PlUnOct(Uv3), P, PlEye, frac(Uv2.y), 1, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Uv3', 'Tex'])
+s.out(P.MP_WORLD_POSITION_OFFSET, BODY + 'return PlTurn(Q, B.Position * Big - L) * 100.0;', F3, USES)
+s.pack(BODY + 'const float3 W = PlTurn(Q, B.Normal); ', ['Uv0'] + USES, 'Uv0', 'Uv1', 'float2(Uv2.x, I4)', 'W.xy', 'float2(W.z, 0)')
+s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlSkin(floor(Uv2.y), Uv0, float3(Uv1, Uv2.x), float3(Uv3, Uv4.x), P, PlEye, frac(Uv2.y), 1, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Uv3', 'Uv4', 'Tex'])
 report.append(s.done())
 
 # ---------------------------------------------------------------- rings. Instance: hue, state (0 next, 1 waiting, 2 taken), when
 s = Sheet('M_Ring', used_with_instanced_static_meshes=True, **UNLIT).basics(3)
-s.pack('', ['Uv0', 'N', 'I0', 'I1', 'I2'], 'Uv0', 'float2(I0, I1)', 'float2(I2, 0)', 'PlOct(N)')
-s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlRingLight(Uv0, Uv1.x, Uv1.y, Uv2.x, P, PlUnOct(Uv3));', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Uv3'])
+s.pack('', ['Uv0', 'N', 'I0', 'I1', 'I2'], 'Uv0', 'float2(I0, I1)', 'float2(I2, N.x)', 'N.yz')
+s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlRingLight(Uv0, Uv1.x, Uv1.y, Uv2.x, P, float3(Uv2.y, Uv3));', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Uv3'])
 report.append(s.done())
 
 # ---------------------------------------------------------------- spray, bubbles and sparks. Instance: from, when, speed, size, kind
@@ -171,26 +172,32 @@ report.append(s.done())
 
 # ---------------------------------------------------------------- the sea bed
 s = Sheet('M_Floor', **UNLIT).basics()
-s.out(P.MP_WORLD_POSITION_OFFSET, EYE + 'return float3(0, 0, PlFloor(P.xy, Tex, TexSampler) * 100.0 - (Rel.z + PlEye.z * 100.0));', F3, ['Rel', 'Tex'])
-s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlSand(P, Tex, TexSampler);', F3, ['Rel', 'Tex'])
+s.out(P.MP_WORLD_POSITION_OFFSET, EYE + 'return float3(0, 0, PlLand(P.xy, Land, LandSampler).z * 100.0 - (Rel.z + PlEye.z * 100.0));', F3, ['Rel', 'Land'])
+s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlSand(P, Tex, TexSampler, Land, LandSampler);', F3, ['Rel', 'Tex', 'Land'])
+report.append(s.done())
+
+# ---------------------------------------------------------------- what stands on it. Instance: kind, tint
+s = Sheet('M_Reef', used_with_instanced_static_meshes=True, two_sided=True, **UNLIT).basics(2)
+s.pack('', ['Uv0', 'N', 'I0', 'I1'], 'Uv0', 'N.xy', 'float2(N.z, I0)', 'float2(I1, 0)')
+s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlReef(Uv0, float3(Uv1, Uv2.x), Uv2.y, Uv3.x, P, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Uv3', 'Tex'])
 report.append(s.done())
 
 # ---------------------------------------------------------------- weed. Instance: where in the box, height, seed
 s = Sheet('M_Kelp', used_with_instanced_static_meshes=True, two_sided=True, **UNLIT).basics(4)
-USES = ['Rel', 'Uv0', 'I0', 'I1', 'I2', 'I3', 'Tex']
-KELP = 'const float4 D = PlKelp(Uv0, float2(I0, I1), I2, I3, Tex, TexSampler); '
+USES = ['Rel', 'Uv0', 'I0', 'I1', 'I2', 'I3', 'Tex', 'Land']
+KELP = 'const float4 D = PlKelp(Uv0, float2(I0, I1), I2, I3, Tex, TexSampler, Land, LandSampler); '
 s.out(P.MP_WORLD_POSITION_OFFSET, KELP + 'return (D.xyz - PlEye) * 100.0 - Rel;', F3, USES)
 s.pack('', ['Uv0', 'I3'], 'Uv0', 'float2(I3, 0)')
 s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlKelpColor(Uv0, Uv1.x, P, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Tex'])
 report.append(s.done())
 
-# ---------------------------------------------------------------- fish. Instance: school, seat, seed
-s = Sheet('M_Fish', used_with_instanced_static_meshes=True, two_sided=True, **UNLIT).basics(4)
-USES = ['Rel', 'Uv1', 'Uv2', 'N', 'I0', 'I1', 'I2', 'I3']
-FISH = 'const FPlFish D = PlFish(float3(Uv1, Uv2.x), N, I0, float3(I1, I2, I3)); '
-s.out(P.MP_WORLD_POSITION_OFFSET, FISH + 'return (D.Position - PlEye) * 100.0 - Rel;', F3, USES)
-s.pack(FISH, ['Uv0'] + USES, 'Uv0', 'PlOct(D.Normal)', 'float2(I0, I1)')
-s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlFishColor(Uv0, PlUnOct(Uv1), Uv2, P, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Tex'])
+# ---------------------------------------------------------------- fish. Instance: turn, tilt, tail, size, kind + seed
+s = Sheet('M_Fish', used_with_instanced_static_meshes=True, two_sided=True, **UNLIT).basics(5)
+USES = ['Uv1', 'Uv2', 'N', 'I0', 'I1', 'I2', 'I3']
+FISH = 'const float3 L = float3(Uv1, Uv2.x); const FPlFish D = PlFish(L, N, float4(I0, I1, I2, I3)); '
+s.out(P.MP_WORLD_POSITION_OFFSET, FISH + 'return (D.Position - L) * 100.0;', F3, USES)
+s.pack(FISH, ['Uv0', 'I4'] + USES, 'Uv0', 'D.Normal.xy', 'float2(D.Normal.z, I4)')
+s.out(P.MP_EMISSIVE_COLOR, EYE + 'return PlFishColor(Uv0, float3(Uv1, Uv2.x), Uv2.y, P, Tex, TexSampler);', F3, ['Rel', 'Uv0', 'Uv1', 'Uv2', 'Tex'])
 report.append(s.done())
 
 # ---------------------------------------------------------------- an empty level: the game fills it when it starts

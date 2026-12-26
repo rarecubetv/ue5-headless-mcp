@@ -78,6 +78,44 @@ void UPelagicSynth::Hear(const FAsk& A)
 		Burst(0.4f, 1.6f, 0.06f, 0.00001f);
 		for (int32 I = 1; I < 6; I++) Bell(Note(Chord[I] + 12), 0.13f, 2.2f, (I - 3) * 0.3f, 1.4f, 2.0f);
 		break;
+	case EPelagicSound::Bite:
+		// A snap, and the knock of it
+		Burst(0.50f * A.Size + 0.2f, 0.07f, 0.62f, 0);
+		Burst(0.34f, 0.16f, 0.22f, 0);
+		ThudAt = 0;
+		ThudSize = 0.30f + A.Size * 0.25f;
+		Bell(Note(Chord[1 + int32(A.Size * 9) % 5] + 24), 0.10f, 0.5f, A.Pan, 0.8f, 2.0f);
+		break;
+	case EPelagicSound::Hit:
+		ThudAt = 0;
+		ThudSize = 1;
+		Burst(0.85f * A.Size, 0.40f, 0.16f, 0);
+		Burst(0.45f, 0.10f, 0.70f, 0);
+		for (int32 I = 0; I < 3; I++) Bell(Note(Chord[0] + 12 + I * 7), 0.16f, 0.9f, 0, 3.2f, 1.41f);
+		break;
+	case EPelagicSound::Orca:
+		// Two throats at once, a long way down from a dolphin's
+		Calls[NextCall++ % UE_ARRAY_COUNT(Calls)] = { 0, 0.9f, 620.f + Noise() * 80, 1180.f + Noise() * 200, 0, 0.13f * A.Size, A.Pan };
+		Calls[NextCall++ % UE_ARRAY_COUNT(Calls)] = { 0, 1.1f, 470.f, 330.f, 0, 0.17f * A.Size, A.Pan };
+		Burst(0.30f * A.Size, 1.2f, 0.045f, 0);
+		break;
+	case EPelagicSound::Hurt:
+		ThudAt = 0;
+		ThudSize = 1.15f;
+		Burst(0.8f, 0.55f, 0.09f, 0);
+		Calls[NextCall++ % UE_ARRAY_COUNT(Calls)] = { 0, 0.4f, 6200.f, 2600.f, 0, 0.07f, 0 };
+		break;
+	case EPelagicSound::Dash: Burst(0.55f, 0.36f, 0.08f, 0.00005f); break;
+	case EPelagicSound::Lock: Bell(Note(Chord[2] + 36), 0.05f, 0.06f, 0, 1.0f, 2.0f); break;
+	case EPelagicSound::Call:
+		for (int32 I = 0; I < 4; I++) Calls[NextCall++ % UE_ARRAY_COUNT(Calls)] = { -0.0001f - I * 0.09f, 0.34f, 3600.f + I * 500.f, 8200.f + Noise() * 1200.f, 0, 0.06f, I * 0.5f - 0.75f };
+		break;
+	case EPelagicSound::Found:
+		for (int32 I = 0; I < 6; I++) Bell(Note(Chord[I] + (I ? 24 : 12)), 0.12f, 3.6f, (I - 3) * 0.28f, 0.9f, 2.0f);
+		Burst(0.25f, 2.2f, 0.05f, 0);
+		break;
+	case EPelagicSound::Slow: Burst(0.42f, 0.9f, 0.20f, -0.000006f); break;
+	case EPelagicSound::Quick: Burst(0.36f, 0.45f, 0.03f, 0.00003f); break;
 	case EPelagicSound::Win:
 		for (int32 I = 1; I < 6; I++) Bell(Note(Chord[I] + 24), 0.12f, 3.0f, (I - 3) * 0.3f, 0.8f, 2.0f);
 		break;
@@ -101,6 +139,13 @@ void UPelagicSynth::OnStep(int64 At)
 		BassHz = Note(Chord[0] + (S == 11 ? 12 : 0));
 		BassLevel = 1;
 	}
+	else if (Fear > 0.35f && S % 2 == 0)
+	{
+		BassHz = Note(Chord[0] + (S % 8 == 6 ? 1 : 0));
+		BassLevel = 0.8f;
+	}
+	// Hunted: four to the floor, whatever the rest are doing
+	if (Fear > 0.35f && S % 4 == 0) KickAt = 0;
 	if (E > 0.30f && (S == 0 || S == 10 || (S == 7 && E > 0.75f && (Bar & 1)))) KickAt = 0;
 	if (E > 0.48f && (S == 4 || S == 12)) SnareAt = 0;
 	if (E > 0.38f && (S % 2 == 0 || (E > 0.8f && Noise() > 0.1f))) HatAt = S % 4 == 2 ? -0.04f : 0.f;
@@ -112,16 +157,21 @@ int32 UPelagicSynth::OnGenerateAudio(float* Out, int32 NumSamples)
 {
 	FAsk Ask;
 	while (Asked.Dequeue(Ask)) Hear(Ask);
-	const float Dt = float(1.0 / Rate), MusicTo = bHush ? Music * 0.35f : Music.load(), Fx = Effects;
+	const float Real = float(1.0 / Rate), MusicTo = bHush ? Music * 0.35f : Music.load(), Fx = Effects;
 	const double StepsPerSample = Bpm / 60.0 * 4.0 / Rate;
+	const float To = bHush ? 1.f : Tape.load();
 	for (int32 I = 0; I + 1 < NumSamples; I += 2)
 	{
-		Clock += StepsPerSample;
+		// The whole band is on one tape, so slowing it bends every note
+		Drag += (To - Drag) * Real * 7.f;
+		const float Dt = Real * Drag;
+		Clock += StepsPerSample * Drag;
+		Fear += (Danger.load() - Fear) * Real * 1.6f;
 		if (int64(Clock) != Step) OnStep(Step = int64(Clock));
 		// Everything the player moves glides
-		Wet += ((bHush ? 1.f : Under.load()) - Wet) * Dt * 9.f;
-		Loud += (MusicTo - Loud) * Dt * 6.f;
-		Band += (Energy.load() - Band) * Dt * 0.7f;
+		Wet += ((bHush ? 1.f : Under.load()) - Wet) * Real * 9.f;
+		Loud += (MusicTo - Loud) * Real * 6.f;
+		Band += (Energy.load() - Band) * Real * 0.7f;
 
 		// Drums
 		KickAt += Dt;
@@ -180,16 +230,33 @@ int32 UPelagicSynth::OnGenerateAudio(float* Out, int32 NumSamples)
 
 		L += Bass + Kick * 0.52f + Snare * 0.24f + Hat * 0.7f + BellL + EchoL * 0.5f;
 		R += Bass + Kick * 0.52f + Snare * 0.24f + Hat * 1.0f + BellR + EchoR * 0.5f;
+		// Under the hunt, two low notes that nearly agree
+		if (Fear > 0.01f)
+		{
+			DronePhase[0] += 41.2f * Dt;
+			DronePhase[1] += 43.7f * Dt;
+			for (float& P : DronePhase) if (P >= 1.f) P -= 1.f;
+			const float Low = (FMath::Sin(UE_TWO_PI * DronePhase[0]) + FMath::Sin(UE_TWO_PI * DronePhase[1])) * 0.15f * Fear;
+			L += Low;
+			R += Low;
+		}
 		L *= Loud;
 		R *= Loud;
 
 		// Splashes and voices
 		float Fl = 0, Fr = 0;
+		ThudAt += Dt;
+		if (ThudAt < 0.6f)
+		{
+			const float Thud = FMath::Sin(UE_TWO_PI * (38.f * ThudAt + 3.4f * (1.f - FMath::Exp(-ThudAt * 26.f)))) * FMath::Exp(-ThudAt * 7.5f) * ThudSize * 0.75f;
+			Fl += Thud;
+			Fr += Thud;
+		}
 		for (FBurst& B : Bursts)
 		{
 			if (B.Level < 0.0004f) continue;
 			B.Level *= B.Fall;
-			B.Tone = FMath::Min(B.Tone + B.Rise, 0.6f);
+			B.Tone = FMath::Clamp(B.Tone + B.Rise, 0.008f, 0.6f);
 			B.Low += B.Tone * B.Band;
 			B.Band += B.Tone * (White - B.Low - B.Band * 0.8f);
 			const float V = (B.Low + B.Band * 0.5f) * B.Level;
@@ -198,8 +265,10 @@ int32 UPelagicSynth::OnGenerateAudio(float* Out, int32 NumSamples)
 		}
 		for (FCall& C : Calls)
 		{
-			if (C.At < 0) continue;
+			if (C.At <= -1) continue;
+			// Below nothing, it is waiting its turn
 			C.At += Dt;
+			if (C.At < 0) continue;
 			const float T = C.At / C.Long;
 			if (T >= 1.f) { C.At = -1; continue; }
 			const float Shape = FMath::Sin(T * UE_PI);

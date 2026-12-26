@@ -53,17 +53,17 @@ Stock figures marked *estimate* were not measured on this machine. The card at t
 
 ## Made With It: Pelagic
 
-![Five frames from Pelagic: dolphins leaping past a striped neon sun, over a dawn sea, under the stars and by moonlight, and swimming through a ring at noon](assets/pelagic/moods.jpg)
+![Five frames from Pelagic: dolphins leaping past a striped neon sun, a coral reef with a school of fish, a herd driving off an orca, and leaps at dawn and under the northern lights](assets/pelagic/moods.jpg)
 
-**[Pelagic](demos/pelagic/)** is a demoscene show with dolphins, running on Unreal Engine 5.9 in a browser tab. Its ten materials and its level were built over MCP by this kit's headless editor, then cooked and packaged for WebAssembly and WebGPU with `ue-mcpd package-web`. Nobody opened the editor window.
+**[Pelagic](demos/pelagic/)** is an open sea with dolphins, reefs and orcas, running on Unreal Engine 5.9 in a browser tab. Its eleven materials and its level were built over MCP by this kit's headless editor, then cooked and packaged for WebAssembly and WebGPU with `ue-mcpd package-web`. Nobody opened the editor window.
 
-There are no models, textures or recordings in it. The dolphins, the sea and the music are all worked out in code, so the whole project is source you can read:
+There are no models, textures or recordings in it. The animals, the reefs, the sea and the music are all worked out in code, so the whole project is source you can read:
 
 | | |
 |---|---|
 | Water | Unreal's Single Layer Water, with waves, ripples and caustics from one shader file |
 | Frame rate | 60 fps at 1440 × 810, full resolution, in Chrome on an M1 Pro |
-| Download | about 35 MB, compressed |
+| Download | about 33 MB, compressed |
 | Build time | about 3 minutes to compile, cook, package and compress, with the engine already built |
 
 [The project's page](demos/pelagic/README.md) explains how to build it and how a web page can take over the controls.

@@ -9,7 +9,7 @@
 #include "PelagicSynth.generated.h"
 
 /** What can be asked for. Size is 0 to 1; Pan is -1 to 1. */
-enum class EPelagicSound : uint8 { Splash, Breach, Ring, Whistle, Click, Miss, Tick, Open, Win };
+enum class EPelagicSound : uint8 { Splash, Breach, Ring, Whistle, Click, Miss, Tick, Open, Win, Bite, Hit, Orca, Hurt, Dash, Lock, Call, Found, Slow, Quick };
 
 UCLASS()
 class UPelagicSynth : public USynthComponent
@@ -27,6 +27,10 @@ public:
 	/** How much of the band is playing, 0 to 1 */
 	std::atomic<float> Energy { 0.4f };
 	std::atomic<int32> Mood { 0 };
+	/** How fast the tape runs: 1 is as written. Slow time drags it down. */
+	std::atomic<float> Tape { 1.f };
+	/** 0 to 1: something is hunting you */
+	std::atomic<float> Danger { 0.f };
 	std::atomic<bool> bHush { false };
 	/** Beats since the start, from the sound card's side of things. Stays 0 until sound runs. */
 	std::atomic<double> Beats { 0 };
@@ -51,7 +55,7 @@ private:
 	FCall Calls[4];
 	int32 NextCall = 0;
 	float PadPhase[12] = {}, PadHz[6] = {}, PadLow[4] = {}, BassPhase = 0, BassHz = 55, BassLevel = 0;
-	float KickAt = 9, SnareAt = 9, HatAt = 9, HatLast = 0, Duck = 1, Shut[4] = {}, Wet = 1, Loud = 0, Band = 0;
+	float KickAt = 9, SnareAt = 9, HatAt = 9, HatLast = 0, Duck = 1, Shut[4] = {}, Wet = 1, Loud = 0, Band = 0, Drag = 1, Fear = 0, DronePhase[2] = {}, ThudAt = 9, ThudSize = 0;
 	TArray<float> Echo[2], Hall[4];
 	int32 EchoAt = 0, HallAt[4] = {};
 	float HallLow[4] = {};

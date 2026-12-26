@@ -24,6 +24,14 @@
 #define PlRing(i) PL(9 + (i))
 #define PlEye PL(17).xyz
 #define PlRays PL(17).w
+#define PlPace PL(18).x
+#define PlRush PL(18).y
+#define PlDanger PL(18).z
+/** How high the sea stands where the eye is. Inside a wave you are under water and above nought. */
+#define PlLine PL(18).w
+#define PlUnder (PlEye.z < PlLine)
+#define PlGo PL(19).xyz
+#define PL_LAND 1228.8
 #define PL_RINGS 8
 #define PL_WAVES 8
 
@@ -105,7 +113,7 @@ float3 PlWater(float3 D)
 	const float Up = D.z * 0.5 + 0.5;
 	float3 C = lerp(PlDeep, PlShallow, Up * Up * Up);
 	// Sunlight bends towards straight down on its way in
-	const float3 In = normalize(float3(PlSun.xy * 0.75, max(PlSun.z, 0.25)));
+	const float3 In = normalize(float3(PlSun.xy * 0.75, max(PlSun.z, 0.48)));
 	const float S = saturate(dot(D, In));
 	return C + PlSunColor * PlShallow * (S * S * S * S * 0.55 + pow(S, 24.0) * 0.8);
 }
@@ -119,14 +127,16 @@ float PlCaustic(Texture2D Tex, SamplerState Smp, float3 P)
 	return min(A, B) * 3.4 * exp(min(P.z, 0) * 0.045);
 }
 
-/** Take a colour from where it is to the eye, through whatever air and water lie between */
-float3 PlTravel(float3 C, float3 P, float3 Eye)
+/** Take a colour from where it is to the eye, through whatever air and water lie between.
+	Clear: how much of the water counts. Swimmers get less than there is, or a dolphin five metres off is half a ghost. */
+float3 PlTravel(float3 C, float3 P, float3 Eye, float Clear = 1.0)
 {
 	const float3 V = P - Eye;
 	const float L = max(length(V), 0.001);
 	const float3 D = V / L;
-	const float Below = Eye.z < 0 ? (P.z < 0 ? 1.0 : saturate(Eye.z / min(Eye.z - P.z, -0.001))) : (P.z < 0 ? saturate(P.z / min(P.z - Eye.z, -0.001)) : 0.0);
-	const float3 T = exp(-PlAbsorb * L * Below);
+	const float Ez = Eye.z - PlLine, Pz = P.z - (Ez < 0 ? max(PlLine, 0.0) : 0.0);
+	const float Below = Ez < 0 ? (Pz < 0 ? 1.0 : saturate(Ez / min(Ez - Pz, -0.001))) : (Pz < 0 ? saturate(Pz / min(Pz - Ez, -0.001)) : 0.0);
+	const float3 T = exp(-PlAbsorb * L * Below * Clear);
 	C = C * T + PlWater(D) * (1.0 - T);
 	const float Haze = 1.0 - exp(-L * (1.0 - Below) * 0.0011);
 	return lerp(C, PlSky(normalize(float3(D.xy, abs(D.z) * 0.3 + 0.02)), 0), Haze);
@@ -156,6 +166,12 @@ FPlBody PlBend(float3 Local, float3 Normal, float4 A)
 	B.Position = float3(Local.x, Local.y + Side, Local.z + Lift);
 	B.Normal = float3(Normal.x * Cs + Normal.z * Sn, Normal.y, Normal.z * Cs - Normal.x * Sn);
 	return B;
+}
+
+/** An orca is drawn as long as a dolphin and made this much bigger */
+float PlScale(float Id)
+{
+	return Id > 9.5 ? (Id > 11.5 ? 3.1 : 2.5) : 1.0;
 }
 
 /** The hides. UV.x runs nose to tail, UV.y belly (0) to back (1). Returns colour and, in w, how much of it is light. */
@@ -232,6 +248,22 @@ float4 PlHide(float Id, float2 UV, float3 Local, float3 N, float3 V, float Seed,
 		C = lerp(C, float3(1.6, 1.15, 0.42), Disc * step(0.35, frac(UV.y * 17.0)));
 		Glow = 0.55;
 	}
+	else if (Kind >= 10) // An orca. 11 and 13 have just been struck. 12 and up is the old one, scarred.
+	{
+		const float Eye = smoothstep(1.0, 0.82, length((float2(Local.x, Local.z) - float2(0.86, 0.085)) * float2(5.6, 13.0) + float2(0, (Local.x - 0.86) * 2.4)));
+		const float Chin = smoothstep(0.03, -0.03, UV.y - 0.23 + saturate((UV.x - 0.12) * 1.6) * 0.10);
+		const float Lobe = smoothstep(1.0, 0.86, length((float2(UV.x, UV.y) - float2(0.66 + UV.y * 0.16, 0.20)) * float2(8.0, 3.1)));
+		const float Saddle = smoothstep(1.0, 0.6, length((float2(UV.x, UV.y) - float2(0.59, 0.95)) * float2(9.0, 5.2)));
+		C = lerp(float3(0.010, 0.012, 0.018), float3(0.16, 0.18, 0.21), Saddle * (0.6 + Noise * 0.5));
+		C = lerp(C, float3(0.90, 0.92, 0.94), saturate(max(Eye, max(Chin, Lobe)) * step(abs(Local.y), 0.34)));
+		if (Kind >= 12)
+		{
+			const float Scar = smoothstep(0.035, 0.0, abs(frac(Local.x * 2.3 + Local.z * 1.4) - 0.5)) * smoothstep(0.52, 0.68, Noise);
+			C = lerp(C, float3(0.55, 0.42, 0.42), Scar);
+		}
+		if (Kind == 11 || Kind == 13) C = lerp(C, float3(1.7, 0.45, 0.28), 0.38); // its markings still show through
+		Glow = Kind == 11 || Kind == 13 ? 0.32 : 0;
+	}
 	return float4(max(C, 0), Glow);
 }
 
@@ -256,14 +288,14 @@ float3 PlSkin(float Id, float2 UV, float3 Local, float3 N, float3 P, float3 Eye,
 	const float Rim = 1.0 - saturate(dot(N, V));
 	C += Bounce * pow(Rim, 4.0) * 0.75;
 	// At night the water it pushes aside lights up, so it is never lost in the dark
-	C += float3(0.04, 0.70, 0.95) * PlNight * Under * pow(Rim, 2.2) * (0.34 + PlBeat * 0.22);
+	C += float3(0.04, 0.70, 0.95) * PlNight * Under * pow(Rim, 4.5) * (0.42 + PlBeat * 0.22);
 	// An eye, a mouth and a blowhole
 	const float2 E = float2(Local.x - 1.02, Local.z + 0.035);
 	const float Eyeball = smoothstep(0.026, 0.018, length(E)) * step(0.05, abs(Local.y)) * step(UV.x, 0.4);
 	C = lerp(C, float3(0.006, 0.006, 0.008) + pow(saturate(dot(N, H)), 40.0), Eyeball);
 	const float Lip = smoothstep(0.011, 0.003, abs(Local.z + 0.105 - (Local.x - 1.1) * 0.05 - pow(saturate(1.22 - Local.x), 2.0) * 0.55)) * smoothstep(1.02, 1.10, Local.x);
 	C *= 1.0 - Lip * 0.7;
-	return PlTravel(C * Lit, P, Eye);
+	return PlTravel(C * Lit, P, Eye, 0.42);
 }
 
 // ---------------------------------------------------------------- turning things
@@ -275,19 +307,6 @@ float3 PlTurn(float4 Q, float3 V)
 	return V + Q.w * T + cross(Q.xyz, T);
 }
 
-/** A direction in two numbers, and back */
-float2 PlOct(float3 N)
-{
-	N /= abs(N.x) + abs(N.y) + abs(N.z);
-	return N.z >= 0 ? N.xy : (1.0 - abs(N.yx)) * float2(N.x >= 0 ? 1.0 : -1.0, N.y >= 0 ? 1.0 : -1.0);
-}
-float3 PlUnOct(float2 E)
-{
-	float3 N = float3(E, 1.0 - abs(E.x) - abs(E.y));
-	const float T = saturate(-N.z);
-	N.xy += float2(N.x >= 0 ? -T : T, N.y >= 0 ? -T : T);
-	return normalize(N);
-}
 float PlHash(float2 P)
 {
 	return frac(sin(dot(P, float2(12.9898, 78.233))) * 43758.5453);
@@ -343,20 +362,29 @@ float3 PlSeaTop(float3 Rel, float2 Tilt, float2 Q, float Crest, Texture2D Tex, S
 
 float3 PlRayLight(float3 D, Texture2D Tex, SamplerState Smp)
 {
-	const float3 In = normalize(float3(PlSun.xy * 0.75, max(PlSun.z, 0.25)));
+	const float3 In = normalize(float3(PlSun.xy * 0.75, max(PlSun.z, 0.48)));
 	const float3 X = normalize(cross(In, float3(0.13, 0.99, 0.07)));
 	const float3 Y = cross(In, X);
 	const float2 A = float2(dot(D, X), dot(D, Y));
 	const float Turn = atan2(A.y, A.x) / 6.2831853;
 	const float Out = 1.0 - dot(D, In);
 	const float R = Tex.SampleLevel(Smp, float2(Turn * 3.0, PlTime * 0.013), 0).a * Tex.SampleLevel(Smp, float2(Turn * 7.0 + 0.37, -PlTime * 0.021), 0).a;
-	return PlSunColor * PlShallow * smoothstep(0.16, 0.55, R) * exp(-Out * 2.1) * saturate(Out * 9.0) * PlRays;
+	const float3 C = PlSunColor * PlShallow * smoothstep(0.18, 0.62, R) * exp(-Out * 2.4) * saturate(Out * 6.0) * PlRays * 0.62;
+	// Facing the sun, they must not add up to a white wall
+	return C / (1.0 + dot(C, float3(0.3, 0.6, 0.1)) * 1.6);
 }
 /** PlTravel for things far enough off to have the shafts of light in front of them, like the water they end in */
-float3 PlThrough(float3 C, float3 P, Texture2D Tex, SamplerState Smp)
+float3 PlThrough(float3 C, float3 P, Texture2D Tex, SamplerState Smp, float Clear = 1.0)
 {
 	const float3 V = P - PlEye;
-	return PlTravel(C, P, PlEye) + (PlEye.z < 0 ? PlRayLight(normalize(V), Tex, Smp) * (1.0 - exp(-PlAbsorb * length(V))) : 0.0);
+	return PlTravel(C, P, PlEye, Clear) + (PlUnder ? PlRayLight(normalize(V), Tex, Smp) * (1.0 - exp(-PlAbsorb * length(V) * Clear)) : 0.0);
+}
+
+/** What the sea throws back when you look down into it, a metre. Orange light on it comes out bottle green, so it is weighed against the sun. */
+float3 PlScatter()
+{
+	const float3 Even = dot(PlSunColor, float3(0.3, 0.6, 0.1)) / max(PlSunColor, 0.05);
+	return PlShallow * PlAbsorb.b * 2.1 * lerp(1.0, Even, 0.75 * (1.0 - PlNeon));
 }
 
 /** The sea overhead: a window onto the sky straight up, a mirror everywhere else */
@@ -381,7 +409,7 @@ float3 PlSeaBelow(float3 Rel, float2 Tilt, float2 Q, float Crest, Texture2D Tex,
 
 float3 PlDome(float3 D, Texture2D Tex, SamplerState Smp)
 {
-	if (PlEye.z < 0) return PlWater(D) + PlRayLight(D, Tex, Smp);
+	if (PlUnder) return PlWater(D) + PlRayLight(D, Tex, Smp);
 	float3 C = PlSky(D, 1);
 	// Thin high cloud
 	const float2 Q = D.xy / max(D.z + 0.12, 0.05);
@@ -409,30 +437,100 @@ float3 PlDome(float3 D, Texture2D Tex, SamplerState Smp)
 
 // ---------------------------------------------------------------- the sea bed and what grows on it
 
-float PlFloor(float2 P, Texture2D Tex, SamplerState Smp)
+/** The bed under a point. xy: its slope, z: its height, w: how thick the weed grows, or below nought, how much of the light a rock keeps off. Worked out in PelagicLand.cpp. */
+float4 PlLand(float2 P, Texture2D Land, SamplerState Smp)
 {
-	const float Big = Tex.SampleLevel(Smp, P * 0.0021, 0).a;
-	const float Mid = Tex.SampleLevel(Smp, P * 0.0105 + 0.3, 0).a;
-	const float Ridge = 1.0 - abs(Tex.SampleLevel(Smp, P * 0.0043 + 0.61, 0).a * 2.0 - 1.0);
-	return -27.0 + (Big - 0.5) * 15.0 + (Mid - 0.5) * 4.0 + pow(saturate(Ridge), 7.0) * 7.0;
+	return Land.SampleLevel(Smp, P / PL_LAND + 0.5, 0);
 }
 
-float3 PlSand(float3 P, Texture2D Tex, SamplerState Smp)
+/** Daylight on something that stands on the bottom */
+float3 PlDaylight(float3 N, float3 P, Texture2D Tex, SamplerState Smp)
 {
-	const float E = 0.6;
-	const float H = PlFloor(P.xy, Tex, Smp);
-	const float3 N = normalize(float3(H - PlFloor(P.xy + float2(E, 0), Tex, Smp), H - PlFloor(P.xy + float2(0, E), Tex, Smp), E));
-	const float Rib = Tex.Sample(Smp, P.xy * 0.13).a;
-	const float Rock = smoothstep(0.80, 0.55, N.z);
-	float3 C = lerp(float3(0.58, 0.52, 0.40) * (0.72 + Rib * 0.5), float3(0.10, 0.12, 0.13) * (0.6 + Rib), Rock);
-	const float3 Light = PlSunColor * (0.32 + PlCaustic(Tex, Smp, float3(P.xy, -4.0)) * 1.3) * saturate(dot(N, normalize(PlSun + float3(0, 0, 1.2)))) + PlShallow * 0.55;
-	C *= Light * exp(PlAbsorb * -7.0);
+	const float Down = saturate(dot(N, normalize(PlSun + float3(0, 0, 1.2))) * 0.82 + 0.18);
+	return PlSunColor * (0.30 + PlCaustic(Tex, Smp, float3(P.xy, P.z * 0.35)) * 1.35 * saturate(N.z * 0.8 + 0.3)) * Down * exp(PlAbsorb * max(P.z, -46.0) * 0.30) + PlShallow * (0.42 + 0.26 * N.z);
+}
+
+float3 PlSand(float3 P, Texture2D Tex, SamplerState Smp, Texture2D Land, SamplerState LandSmp)
+{
+	const float4 L = PlLand(P.xy, Land, LandSmp);
+	const float Far = length(P - PlEye);
+	// Ripples in the sand, across the way the current runs, and gone before they are too fine to draw
+	const float2 Warp = Tex.Sample(Smp, P.xy * 0.021).rg - 0.5;
+	const float Wave = sin(dot(P.xy, float2(4.1, 2.3)) + Warp.x * 34.0);
+	const float2 Fine = (Tex.Sample(Smp, P.xy * 0.19).rg - 0.5) * 0.5 + float2(0.87, 0.49) * cos(dot(P.xy, float2(4.1, 2.3)) + Warp.x * 34.0) * 0.16 * saturate(1.0 - Far * 0.035);
+	const float3 N = normalize(float3(-L.xy + Fine, 1.0));
+	const float Grain = Tex.Sample(Smp, P.xy * 0.13).a, Broad = Tex.Sample(Smp, P.xy * 0.017 + 0.4).a;
+	const float Rock = smoothstep(0.42, 0.78, length(L.xy) + (Grain - 0.5) * 0.5);
+	const float Weed = smoothstep(0.52, 0.72, Broad + L.w * 0.5) * (1.0 - Rock * 0.6), Shade = saturate(-L.w);
+	float3 C = float3(0.62, 0.55, 0.42) * (0.78 + Grain * 0.34 + Wave * 0.05 * saturate(1.0 - Far * 0.03));
+	C = lerp(C, float3(0.16, 0.22, 0.12) * (0.6 + Grain * 0.8), Weed * 0.75);
+	C = lerp(C, float3(0.20, 0.20, 0.21) * (0.55 + Grain * 0.9), Rock);
+	C *= PlDaylight(N, P, Tex, Smp) * (1.0 - Shade * 0.62);
 	C += PlHue(0.52 + P.x * 0.0021) * PlGrid(P.xy, 4.0) * PlNeon * (0.7 + PlBeat * 1.4);
 	// The deep has lights of its own
 	const float2 Cell = floor(P.xy * 0.8);
 	const float Dot = smoothstep(0.24, 0.02, length(frac(P.xy * 0.8) - 0.5)) * step(0.93, PlHash(Cell));
-	C += float3(0.10, 1.3, 1.1) * Dot * PlNight * (0.4 + 0.6 * sin(PlTime * 1.3 + PlHash(Cell + 5.0) * 60.0)) * 1.8;
-	return PlThrough(C, P, Tex, Smp);
+	C += float3(0.10, 1.3, 1.1) * Dot * PlNight * (0.55 + 0.45 * sin(PlTime * 1.3 + PlHash(Cell + 5.0) * 60.0)) * 1.8;
+	return PlThrough(C, P, Tex, Smp, 0.85);
+}
+
+/** Everything that stands on the bottom. Kind: the numbers of EProp in PelagicLand.h. Uv.y runs from root to tip. */
+float3 PlReef(float2 Uv, float3 N, float Kind, float Tint, float3 P, Texture2D Tex, SamplerState Smp)
+{
+	const float3 V = normalize(PlEye - P);
+	N = normalize(N);
+	N = dot(N, V) < 0 ? -N : N;
+	const int K = (int)(Kind + 0.5);
+	// Noise from three sides, so nothing is stretched down a wall
+	const float3 W = N * N;
+	const float Grain = Tex.Sample(Smp, P.yz * 0.23).a * W.x + Tex.Sample(Smp, P.xz * 0.23).a * W.y + Tex.Sample(Smp, P.xy * 0.23).a * W.z;
+	const float Broad = Tex.SampleLevel(Smp, P.xy * 0.037 + P.z * 0.05, 0).a;
+	const float Pores = Tex.Sample(Smp, P.yz * 1.3).b * W.x + Tex.Sample(Smp, P.xz * 1.3).b * W.y + Tex.Sample(Smp, P.xy * 1.3).b * W.z;
+	float3 C, Light = 0;
+	if (K <= 4)
+	{
+		// Living coral: a few strong colours a head, paler where it is growing
+		static const float3 Coat[6] = { float3(1.05, 0.30, 0.10), float3(0.98, 0.16, 0.38), float3(0.70, 0.18, 0.66), float3(1.05, 0.62, 0.10), float3(0.94, 0.36, 0.62), float3(1.05, 0.48, 0.32) };
+		const float3 Own = Coat[(int)(frac(Tint) * 5.99)];
+		C = Own * (0.55 + Grain * 0.75);
+		if (K == 2) C *= 0.55 + 0.75 * smoothstep(0.30, 0.62, abs(frac(Pores * 1.6 + Grain * 2.6) - 0.5) * 2.0); // folds
+		C = lerp(C, C * 0.6 + 0.36, pow(saturate(Uv.y), 4.0) * (K == 2 ? 0.0 : K == 1 ? 0.22 : 0.45));
+		C *= 0.42 + 0.58 * saturate(Uv.y * 1.3 + 0.15);
+		if (K == 3)
+		{
+			C = lerp(C, C * 0.12, smoothstep(0.92, 1.0, Uv.y));
+			// The ones that live in the dark have a light down inside
+			if (Tint > 1.5) Light += PlHue(0.45 + frac(Tint) * 0.42) * (pow(saturate(Uv.y), 5.0) * 2.6 + 0.10) * (0.55 + 0.45 * sin(PlTime * 1.1 + Tint * 40.0) + PlBeat * 0.5);
+		}
+		if (Tint < 0) C = float3(0.70, 0.66, 0.55) * (0.62 + Grain * 0.55); // bone
+		// It glows a little by day, as a lot of living coral does, or the water would leave it grey
+		Light += (Tint < 0 ? 0.0 : Own) * saturate(Uv.y + 0.1) * (0.44 + PlNight * (0.10 + PlBeat * 0.28));
+	}
+	else if (K == 5 || K == 6)
+	{
+		C = lerp(float3(0.17, 0.16, 0.16), float3(0.40, 0.34, 0.27), Grain) * (0.75 + Broad * 0.5);
+		// Whatever faces up has something living on it
+		const float Coated = smoothstep(0.30, 0.75, N.z + (Grain - 0.5) * 0.9);
+		C = lerp(C, lerp(float3(0.17, 0.25, 0.09), float3(0.52, 0.17, 0.27), smoothstep(0.42, 0.60, Broad)), Coated * 0.8);
+		C *= 0.55 + 0.45 * smoothstep(0.0, 0.5, Uv.y);
+	}
+	else if (K == 7)
+	{
+		C = float3(0.62, 0.60, 0.52) * (0.60 + Grain * 0.55);
+		C = lerp(C, float3(0.16, 0.24, 0.12), smoothstep(0.46, 0.70, Broad + N.z * 0.25 + (1.0 - Uv.y) * 0.18) * 0.8);
+	}
+	else if (K == 8) C = float3(0.76, 0.72, 0.60) * (0.60 + Grain * 0.5);
+	else
+	{
+		// Planks, then rust, then weed
+		const float Plank = K == 9 ? smoothstep(0.03, 0.10, abs(frac(Uv.y * 22.0) - 0.5)) : 1.0;
+		C = lerp(float3(0.18, 0.11, 0.07), float3(0.38, 0.22, 0.12), Grain) * (0.4 + 0.6 * Plank);
+		C = lerp(C, float3(0.15, 0.24, 0.13), smoothstep(0.50, 0.68, Broad + N.z * 0.2) * 0.75);
+	}
+	C = C * PlDaylight(N, P, Tex, Smp) + Light;
+	const float Rim = pow(1.0 - saturate(dot(N, V)), 3.0);
+	C += PlShallow * Rim * 0.30 + PlHue(0.86 + P.z * 0.02) * PlNeon * Rim * (0.5 + PlBeat);
+	return PlThrough(C, P, Tex, Smp, 0.55);
 }
 
 /** Things strewn in a box that moves with the eye, so there is always some around and never any to place */
@@ -442,22 +540,27 @@ float2 PlStrew(float2 At, float Box)
 }
 
 /** A blade of weed. w: how tall it ended up. */
-float4 PlKelp(float2 Uv, float2 At, float Tall, float Seed, Texture2D Tex, SamplerState Smp)
+float4 PlKelp(float2 Uv, float2 At, float Tall, float Seed, Texture2D Tex, SamplerState Smp, Texture2D Land, SamplerState LandSmp)
 {
-	const float2 Root = PlStrew(At, 150.0);
-	// It grows in stands, and shrinks away before the box turns it round
-	const float Stand = smoothstep(0.52, 0.64, Tex.SampleLevel(Smp, Root * 0.0067 + 0.17, 0).a);
-	const float Edge = smoothstep(75.0, 58.0, max(abs(Root.x - PlEye.x), abs(Root.y - PlEye.y)));
-	const float H = Tall * Stand * Edge;
+	const float2 Root = PlStrew(At, 124.0);
+	// A forest in one place and stands of it in others, and it shrinks away before the box turns it round
+	const float4 L = PlLand(Root, Land, LandSmp);
+	const float Edge = smoothstep(62.0, 50.0, max(abs(Root.x - PlEye.x), abs(Root.y - PlEye.y)));
+	const float H = min(Tall * smoothstep(0.10, 0.75, L.w) * 1.55, -L.z - 1.5) * Edge;
 	const float T = Uv.y;
 	const float Turn = Seed * 6.2831853;
 	const float2 Sway = float2(sin(PlTime * 0.7 + Root.x * 0.09 + T * 3.0), cos(PlTime * 0.55 + Root.y * 0.08 + T * 2.4)) * T * T * H * 0.13;
-	const float Wide = 0.25 * saturate(H * 0.16) * sin(saturate(T * 0.93 + 0.07) * 3.14159) * (H > 0.4 ? 1.0 : 0.0);
+	const float Wide = 0.30 * saturate(H * 0.16) * sin(saturate(T * 0.93 + 0.07) * 3.14159) * (H > 0.4 ? 1.0 : 0.0) * smoothstep(2.0, 8.0, length(Root - PlEye.xy)); // none in your face
 	float2 Face = float2(cos(Turn + T * 2.0), sin(Turn + T * 2.0));
 	// Edge on, a blade is thinner than a pixel and breaks into bits. Each leans round far enough to be seen.
 	const float2 Away = normalize(Root - PlEye.xy + 0.0001), Across = float2(-Away.y, Away.x);
 	Face = normalize(Across * (abs(dot(Face, Across)) + 0.55) + Away * dot(Face, Away));
-	return float4(Root + Sway + Face * (Uv.x - 0.5) * Wide * 2.0, PlFloor(Root, Tex, Smp) - 0.3 + T * H, H);
+	// It gives way to whoever swims through it
+	const float3 At3 = float3(Root + Sway, L.z - 0.3 + T * H);
+	const float2 Shy = At3.xy - PlLead.xy;
+	const float Near = length(float3(Shy, (At3.z - PlLead.z) * 0.5));
+	const float2 Push = Shy / max(length(Shy), 0.1) * 1.5 * exp(-Near * Near * 0.22) * T;
+	return float4(At3.xy + Push + Face * (Uv.x - 0.5) * Wide * 2.0, At3.z, H);
 }
 
 float3 PlKelpColor(float2 Uv, float Seed, float3 P, Texture2D Tex, SamplerState Smp)
@@ -466,7 +569,7 @@ float3 PlKelpColor(float2 Uv, float Seed, float3 P, Texture2D Tex, SamplerState 
 	C *= PlSunColor * (0.45 + PlCaustic(Tex, Smp, P) * 1.4) * exp(PlAbsorb * min(P.z, 0) * 0.45) + PlShallow * 0.7;
 	C += PlHue(0.5 + Seed * 0.2) * PlNeon * smoothstep(0.12, 0.0, abs(Uv.x - 0.5)) * (0.6 + PlBeat);
 	C += float3(0.10, 1.1, 1.0) * PlNight * pow(Uv.y, 4.0) * (0.35 + 0.65 * PlBeat);
-	return PlThrough(C, P, Tex, Smp);
+	return PlThrough(C, P, Tex, Smp, 0.8);
 }
 
 struct FPlFish
@@ -475,41 +578,39 @@ struct FPlFish
 	float3 Normal;
 };
 
-/** One fish in a school. The school wanders, the fish keeps its seat in it, and gives way to the dolphin. */
-FPlFish PlFish(float3 Local, float3 Normal, float School, float3 Seat)
+/** One fish, bent and turned. A: which way it points, up or down, where its tail is, how big. */
+FPlFish PlFish(float3 Local, float3 Normal, float4 A)
 {
-	const float Box = 130.0;
-	const float Pace = PlTime * (0.030 + School * 0.0042);
-	const float2 Path = float2(frac(School * 0.377), frac(School * 0.719)) + float2(sin(Pace + School * 2.1), cos(Pace * 0.83 + School)) * 0.32;
-	const float2 Ahead = float2(cos(Pace + School * 2.1), -0.83 * sin(Pace * 0.83 + School));
-	const float3 Home = float3(PlStrew(Path, Box), -7.0 - frac(School * 0.531) * 11.0 + sin(PlTime * 0.23 + School) * 2.0);
-	const float2 F = normalize(Ahead + 0.0001);
-	const float3 S = (Seat - 0.5) * float3(11.0, 6.5, 4.2) + 0.55 * sin(PlTime * float3(0.9, 0.7, 1.1) + Seat.yzx * 40.0);
-	float3 At = Home + float3(F * S.x + float2(-F.y, F.x) * S.y, S.z);
-	const float3 Shy = At - PlLead.xyz;
-	const float Near = length(Shy);
-	At += Shy / max(Near, 0.1) * 5.0 * exp(-Near * Near * 0.045);
-	const float Size = (0.75 + Seat.x * 0.5) * smoothstep(Box * 0.5, Box * 0.42, max(abs(Home.x - PlEye.x), abs(Home.y - PlEye.y)));
-	Local.y += sin(PlTime * 11.0 + Seat.x * 50.0 + Local.x * 9.0) * 0.045 * saturate(0.15 - Local.x);
-	Local *= Size;
+	Local.y += sin(A.z + Local.x * 9.0) * 0.16 * saturate(0.16 - Local.x);
+	float Sy, Cy, Sp, Cp;
+	sincos(A.x, Sy, Cy);
+	sincos(A.y, Sp, Cp);
+	const float3 F = float3(Cy * Cp, Sy * Cp, Sp), R = float3(-Sy, Cy, 0), U = cross(F, R);
 	FPlFish O;
-	O.Position = At + float3(F * Local.x + float2(-F.y, F.x) * Local.y, Local.z);
-	O.Normal = float3(F * Normal.x + float2(-F.y, F.x) * Normal.y, Normal.z);
+	O.Position = (F * Local.x + R * Local.y + U * Local.z) * A.w;
+	O.Normal = F * Normal.x + R * Normal.y + U * Normal.z;
 	return O;
 }
 
-float3 PlFishColor(float2 Uv, float3 N, float2 Id, float3 P, Texture2D Tex, SamplerState Smp)
+/** Kind 0: silver, 1: gold, 2: the big fast ones, 3: the ones with lights. Its fraction is which one. */
+float3 PlFishColor(float2 Uv, float3 N, float Kind, float3 P, Texture2D Tex, SamplerState Smp)
 {
 	const float3 V = normalize(PlEye - P);
-	const float Kind = frac(Id.x * 0.31);
-	const float3 Back = lerp(float3(0.05, 0.16, 0.24), float3(0.35, 0.18, 0.03), step(0.62, Kind));
-	const float3 Flank = lerp(float3(0.62, 0.74, 0.80), float3(1.0, 0.66, 0.12), step(0.62, Kind));
-	float3 C = lerp(Flank, Back, smoothstep(0.45, 0.85, Uv.y));
+	const int K = (int)floor(Kind);
+	const float Seed = frac(Kind);
+	static const float3 Backs[4] = { float3(0.05, 0.17, 0.26), float3(0.62, 0.13, 0.03), float3(0.02, 0.05, 0.13), float3(0.02, 0.03, 0.06) };
+	static const float3 Flanks[4] = { float3(0.66, 0.78, 0.84), float3(1.05, 0.52, 0.08), float3(0.62, 0.70, 0.80), float3(0.10, 0.14, 0.20) };
+	float3 C = lerp(Flanks[K], Backs[K], smoothstep(0.42, 0.85, Uv.y));
+	if (K == 1) C = lerp(C, float3(0.92, 0.90, 0.86), smoothstep(0.05, 0.02, abs(Uv.x - 0.33)) + smoothstep(0.04, 0.01, abs(Uv.x - 0.58))); // two white bars
+	if (K == 2) C = lerp(C, float3(1.1, 0.75, 0.10), smoothstep(0.80, 0.98, Uv.y) * smoothstep(0.5, 0.75, Uv.x)); // yellow finlets
 	const float Flash = pow(saturate(dot(reflect(-V, N), normalize(PlSun + float3(0, 0, 0.6)))), 7.0);
-	C *= PlSunColor * (0.40 + PlCaustic(Tex, Smp, P) * saturate(N.z + 0.4)) * exp(PlAbsorb * P.z * 0.6) + PlShallow * 0.75;
-	C += PlSunColor * Flash * 0.9 * exp(PlAbsorb * P.z * 0.6);
-	C += PlHue(Id.x * 0.17) * smoothstep(0.10, 0.02, abs(Uv.y - 0.5)) * (PlNight * 1.4 + PlNeon * 1.1) * (0.5 + PlBeat);
-	return PlThrough(C, P, Tex, Smp);
+	const float3 Deep = exp(PlAbsorb * max(P.z, -46.0) * 0.45);
+	C = C * (PlSunColor * (0.40 + PlCaustic(Tex, Smp, P) * saturate(N.z + 0.4)) * Deep + PlShallow * 0.75);
+	C += PlSunColor * Flash * (K == 0 || K == 2 ? 1.1 : 0.5) * Deep;
+	C += PlHue(K == 3 ? 0.45 + Seed * 0.3 : 0.55) * smoothstep(0.10, 0.02, abs(Uv.y - 0.5)) * (K == 3 ? 2.2 : PlNight * 0.9 + PlNeon * 1.1) * (0.5 + PlBeat);
+	// An eye
+	C = lerp(C, 0.01, smoothstep(0.035, 0.02, length((Uv - float2(0.13, 0.62)) * float2(1.0, 0.35))));
+	return PlThrough(C, P, Tex, Smp, 0.6);
 }
 
 // ---------------------------------------------------------------- light and spray
@@ -529,7 +630,7 @@ float3 PlRingLight(float2 Uv, float Hue, float State, float When, float3 P, floa
 	const float L = length(P - PlEye);
 	const float3 D = (P - PlEye) / L;
 	// Lights carry further than anything else in water
-	const bool bWet = P.z < 0 || PlEye.z < 0;
+	const bool bWet = P.z < 0 || PlUnder;
 	if (bWet) C = C * exp(-PlAbsorb * L * 0.42) + PlWater(D) * (1.0 - exp(-PlAbsorb * L * 0.42));
 	// Taken, it goes out: into the colour of whatever is behind it
 	return lerp(C, bWet ? PlWater(D) : PlSky(float3(D.xy, max(D.z, 0.0)), 0), Gone);
@@ -603,7 +704,9 @@ float4 PlDropColor(float2 Uv, float Life, float Kind, float Seed, float Size, fl
 		return float4((PlShallow * 1.6 + PlSunColor * 0.35 + 0.12) * A, A * 0.35);
 	}
 	const float Core = exp(-R * R * 7.0) * Fade;
-	return float4(PlHue(Seed) * Core * 5.0, 0);
+	// 2: any colour. 2 and a bit: that hue. 3: silver.
+	const float3 Tint = Kind > 2.5 ? float3(0.85, 0.95, 1.05) : PlHue(Kind > 2.004 ? frac(Kind) : Seed);
+	return float4(Tint * Core * (Kind > 2.5 ? 2.6 : 5.0), 0);
 }
 
 /** Specks in the water: what makes still water look like you are moving through it. w: how strong. */
@@ -617,8 +720,19 @@ float4 PlSnow(float2 Uv, float3 At, float Size)
 	const float Show = smoothstep(17.0, 11.0, L) * smoothstep(0.7, 2.2, L) * (C.z < -0.4 ? 1.0 : 0.0);
 	const float3 F = To / max(L, 0.01);
 	const float3 R = normalize(cross(float3(0, 0, 1), F));
-	const float2 Q = (Uv - 0.5) * (0.022 + Size * 0.05) * (Show > 0 ? 1.0 : 0.0);
-	return float4(C + R * Q.x + cross(F, R) * Q.y, Show);
+	float2 Q = (Uv - 0.5) * (0.022 + Size * 0.05) * (Show > 0 ? 1.0 : 0.0);
+	// At speed they draw out into lines, the way you are going
+	const float3 Flat = PlGo - F * dot(PlGo, F);
+	const float Pace = length(Flat), Draw = saturate((length(PlGo) - 14.0) * 0.09);
+	float3 U = cross(F, R), X = R;
+	if (Pace > 1.0 && Draw > 0.0)
+	{
+		U = Flat / Pace;
+		X = cross(U, F);
+		Q.y *= 1.0 + Draw * Pace * 0.75;
+		Q.x *= 1.0 - Draw * 0.6;
+	}
+	return float4(C + X * Q.x + U * Q.y, Show);
 }
 
 float4 PlSnowColor(float2 Uv, float Show, float Size)

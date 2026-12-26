@@ -17,18 +17,29 @@ namespace Pelagic
 		/** How many of the pod wear something of the player's, then hide and seed for each */
 		Guests, Guest,
 		/** Jump to a part of the show: ten for each time it was asked, plus the part from one */
-		Part = 47, Count
+		Part = 47,
+		/** Held down: slow time. Counted: call the herd. */
+		Slow, Calls, Count = 56
 	};
 	/** Demo: the show. Swim: a player. Hold: nothing moves. Look: one dolphin, close. Idle: the show without its rings, behind a menu. */
 	enum class EMode : int32 { Demo, Swim, Hold, Look, Idle };
 	enum class EOut : int32
 	{
 		Ready, Beat, Mood, Score, Chain, Best, Left, Speed, Height, Pod, Rings, Running, Fps, Scale, Depth, Air,
+		/** What is lined up: where on the screen (half its width is 1), what it is, how far */
+		LockX, LockY, Lock, LockFar,
+		Rush, Health, ChainLeft, Foes, Pace, Rest, Cine,
+		/** The next place to find: where on the screen, how far, which */
+		GoX, GoY, GoFar, Go,
+		Eaten, Beaten, Found, Pearls,
 		/** How many things have happened, then the last sixteen: what, and how much */
-		News = 30, Item = 32, Count = 64
+		News = 46, Item = 48,
+		/** What sonar hears: across, ahead (metres), and what. Zero is nothing. */
+		Blip = 80, Count = Blip + 28 * 3
 	};
+	enum class EBlip : int32 { None, Place, New, Fish, Foe, Ring, Pearl };
 	/** What can happen. Same order as the page's list. */
-	enum class ENews : int32 { None, Ring, Miss, OnBeat, Leap, Flip, Roll, Clean, Flat, Pod, Mood, Over, Surge };
+	enum class ENews : int32 { None, Ring, Miss, OnBeat, Leap, Flip, Roll, Clean, Flat, Pod, Mood, Over, Surge, Eat, Strike, Beaten, Hurt, Close, Charge, Foes, Place, Lost, Call, Dash, Edge, Pearl };
 
 	class FWire
 	{
