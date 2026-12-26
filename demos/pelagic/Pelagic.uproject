@@ -1,0 +1,13 @@
+{
+	"FileVersion": 3,
+	"EngineAssociation": "",
+	"Category": "Games",
+	"Description": "Pelagic: a dolphin demo for the web, made with Unreal Engine 5.9.",
+	"DisableEnginePluginsByDefault": true,
+	"Modules": [
+		{ "Name": "PelagicGame", "Type": "CookedOnly", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "Pelagic", "Enabled": true }
+	]
+}

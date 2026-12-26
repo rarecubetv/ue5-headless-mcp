@@ -1,0 +1,7 @@
+# Build output lives outside the repo, on whichever drive has room
+/Intermediate
+/Binaries
+/Saved
+/DerivedDataCache
+/Plugins/*/Intermediate
+/Plugins/*/Binaries
